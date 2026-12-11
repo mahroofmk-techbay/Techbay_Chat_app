@@ -18,7 +18,7 @@
     #contact-list { flex: 1; overflow-y: auto; background: white; }
     .contact-item { padding: 14px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     #messages { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-    .msg { max-width: 82%; padding: 8px 10px 6px 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; }
+    .msg { max-width: 82%; padding: 8px 10px 6px 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; white-space: pre-line; }
     .sent { background: #dcf8c6; align-self: flex-end; }
     .received { background: white; align-self: flex-start; }
     .msg img { max-width: 210px; border-radius: 6px; display: block; margin-bottom: 4px; }
@@ -40,7 +40,7 @@
     .file-info { overflow: hidden; }
     .file-name { font-weight: bold; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 175px; }
     .file-meta { font-size: 11px; color: #4b5563; }
-    .msg-meta { font-size: 11px; color: #555; display: flex; justify-content: flex-end; gap: 4px; align-items: center; }
+    .msg-meta { font-size: 11px; color: #555; display: flex; justify-content: flex-end; gap: 4px; align-items: center; white-space: normal; }
     .tick { font-weight: bold; letter-spacing: -2px; color: #667781; }
     .tick.read { color: #1d9bf0; }
     .input-bar { display: flex; padding: 8px; background: #f0f0f0; gap: 5px; align-items: center; }
@@ -130,6 +130,7 @@
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     const CHAT_MEDIA_BUCKET = 'chat-media';
     const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+    const BOT_NUMBER = '8848100980';
 
     let currentUser = null;
     try { currentUser = JSON.parse(localStorage.getItem('tb_chat_user')); } catch (_) {}
@@ -144,7 +145,7 @@
     let ignoredCallIds = new Set();
     let renderedMessageSnapshot = new Map();
     let tempIdToDbId = new Map();
-    let blobRegistry = new Map();
+    let processedBotMsgIds = new Set();
 
     // Voice message recording state
     let voiceMediaRecorder = null;
@@ -328,7 +329,7 @@
 
     function escapeHtml(value) {
       return String(value ?? '').replace(/[&<>"']/g, ch => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        '&': '&', '<': '<', '>': '>', '"': '"', "'": '''
       }[ch]));
     }
 
@@ -341,7 +342,7 @@
 
     function storageObjectUrl(path) {
       const safePath = String(path || '').split('/').map(encodeURIComponent).join('/');
-      return `${SUPABASE_URL}/storage/v1/object/authenticated/${CHAT_MEDIA_BUCKET}/${safePath}`;
+      return `${SUPABASE_URL}/storage/v1/object/${CHAT_MEDIA_BUCKET}/${safePath}`;
     }
 
     function uploadToChatStorage(file, objectPath, onProgress) {
@@ -617,7 +618,6 @@
         status: 'sent'
       }).select().single();
       if (error) {
-        // Remove the orphaned Storage object if message insertion fails.
         await sb.storage.from(CHAT_MEDIA_BUCKET).remove([objectPath]).catch(() => {});
         throw new Error(error.message);
       }
@@ -652,98 +652,6 @@
         const el = document.getElementById('msg-' + tempId);
         if (el) el.querySelector('.msg-body').innerHTML = `<div class="media-status">File not sent: ${escapeHtml(err.message)}. Please try again.</div>`;
         alert('File upload error: ' + err.message);
-      }
-    }
-
-    function readFileWithProgress(file, onProgress) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onprogress = e => {
-          if (e.lengthComputable && onProgress) {
-            onProgress((e.loaded / e.total) * 100);
-          }
-        };
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error || new Error('Read error'));
-        reader.readAsDataURL(file);
-      });
-    }
-
-    async function sendImage() {
-      const input = document.getElementById('img-input');
-      const file = input.files[0];
-      if (!file || !activePeer) return;
-      input.value = '';
-
-      const tempId = 'tmp_img_' + Date.now();
-      const mbStr = formatMB(file.size);
-      createOptimisticBubble(tempId, 'image', `<div class="progress-box">Posting photo (${mbStr})... 0%</div>`, 'sent');
-
-      try {
-        const dataUrl = await readFileWithProgress(file, pct => {
-          updateOptimisticProgress(tempId, `Preparing photo (${mbStr})`, pct * 0.4);
-        });
-        updateOptimisticProgress(tempId, `Posting photo (${mbStr})`, 70);
-
-        const { data, error } = await sb.from('chat_messages').insert({
-          sender_phone: currentUser.phone_number,
-          receiver_phone: activePeer,
-          msg_type: 'image',
-          content: dataUrl,
-          status: 'sent'
-        }).select().single();
-
-        if (error) throw new Error(error.message);
-        updateOptimisticProgress(tempId, `Posted (${mbStr})`, 100);
-        if (data) finalizeOptimisticBubble(tempId, data);
-      } catch (err) {
-        const el = document.getElementById('msg-' + tempId);
-        if (el) el.remove();
-        alert('Image error: ' + (err.message || err));
-      }
-    }
-
-    async function sendFile() {
-      const input = document.getElementById('file-input');
-      const file = input.files[0];
-      if (!file || !activePeer) return;
-      input.value = '';
-
-      if (file.size > 10 * 1024 * 1024) {
-        return alert('Please choose a file smaller than 10 MB.');
-      }
-
-      const tempId = 'tmp_file_' + Date.now();
-      const mbStr = formatMB(file.size);
-      createOptimisticBubble(tempId, 'file', `<div class="progress-box">Loading ${file.name} (${mbStr})... 0%</div>`, 'sent');
-
-      try {
-        const dataUrl = await readFileWithProgress(file, pct => {
-          updateOptimisticProgress(tempId, `Loading ${file.name} (${mbStr})`, pct * 0.6);
-        });
-        updateOptimisticProgress(tempId, `Sending ${file.name} (${mbStr})`, 80);
-
-        const payload = JSON.stringify({
-          name: file.name,
-          size: file.size,
-          dataUrl: dataUrl
-        });
-
-        const { data, error } = await sb.from('chat_messages').insert({
-          sender_phone: currentUser.phone_number,
-          receiver_phone: activePeer,
-          msg_type: 'file',
-          content: payload,
-          status: 'sent'
-        }).select().single();
-
-        if (error) throw new Error(error.message);
-        updateOptimisticProgress(tempId, `Sent ${file.name} (${mbStr})`, 100);
-        if (data) finalizeOptimisticBubble(tempId, data);
-      } catch (err) {
-        const el = document.getElementById('msg-' + tempId);
-        if (el) el.remove();
-        alert('File send error: ' + (err.message || err));
       }
     }
 
@@ -783,6 +691,189 @@
         btn.innerText = '🎙️';
         btn.classList.remove('recording');
         try { if (voiceMediaRecorder && voiceMediaRecorder.state !== 'inactive') voiceMediaRecorder.stop(); } catch (_) {}
+      }
+    }
+
+    // =====================================================================
+    // TECHBAY BILLING REPORT COMMANDS FOR 8848100980
+    // =====================================================================
+
+    function getPeriodStartIso(period) {
+      const now = new Date();
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      if (period === 'month') start.setDate(1);
+      else if (period === 'year') start.setMonth(0, 1);
+      return start.toISOString();
+    }
+
+    function summarizeBills(bills) {
+      let total = 0, cash = 0, credit = 0, card = 0, upi = 0;
+      for (const b of (bills || [])) {
+        const amt = Number(b.final_total ?? b.total_amount ?? b.subtotal ?? 0);
+        const due = Number(b.credit_due ?? 0);
+        const method = String(b.payment_method || '').toLowerCase().trim();
+        total += amt;
+
+        if (due > 0 || method.includes('credit')) {
+          credit += due > 0 ? due : amt;
+          const paidPart = Math.max(0, amt - (due > 0 ? due : amt));
+          if (paidPart > 0) {
+            if (method.includes('upi')) upi += paidPart;
+            else if (method.includes('card')) card += paidPart;
+            else cash += paidPart;
+          }
+        } else if (method.includes('upi')) {
+          upi += amt;
+        } else if (method.includes('card')) {
+          card += amt;
+        } else {
+          cash += amt;
+        }
+      }
+      return { total, cash, credit, card, upi };
+    }
+
+    function extractProductQtyFromBills(bills) {
+      const qtyMap = new Map();
+      const lineRegex = /^\s*[-•*]?\s*(.+?)\s*(?:[x×*]\s*|[-–:]\s*|\(\s*)(\d+(?:\.\d+)?)\s*(?:pcs?|nos?|kg|g|ml|l|box|pack|qty)?\s*\)?\s*(?:@|=|₹|rs)?/i;
+
+      for (const b of (bills || [])) {
+        const text = String(b.bill_text || '');
+        if (!text.trim()) continue;
+        const lines = text.split(/\r?\n/);
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const m = line.match(lineRegex);
+          if (m) {
+            const name = m[1].replace(/^[\d.)\s-]+/, '').trim();
+            const qty = Number(m[2]);
+            if (name && !isNaN(qty) && qty > 0 && !/^(total|subtotal|sub total|discount|tax|gst|cash|upi|card|credit|paid|balance|due|bill\s*no|date|phone|customer)$/i.test(name)) {
+              qtyMap.set(name, (qtyMap.get(name) || 0) + qty);
+            }
+          }
+        }
+      }
+      return Array.from(qtyMap.entries());
+    }
+
+    async function fetchClientBills(clientPhone, period) {
+      const startIso = getPeriodStartIso(period);
+      const { data, error } = await sb
+        .from('bills')
+        .select('*')
+        .eq('client_id', clientPhone)
+        .gte('created_at', startIso)
+        .order('created_at', { ascending: false });
+
+      if (error) throw new Error(error.message);
+      return data || [];
+    }
+
+    async function buildPosCommandReply(clientPhone, rawMsg) {
+      const cmd = String(rawMsg || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+      if (cmd === 'today' || cmd === 'month' || cmd === 'year') {
+        const heading = cmd === 'today' ? 'TODAY SALE' : cmd === 'month' ? 'MONTH SALE' : 'YEAR SALE';
+        const bills = await fetchClientBills(clientPhone, cmd);
+        const s = summarizeBills(bills);
+        return [
+          `📊 ${heading} (${clientPhone})`,
+          `Total Sale: ₹${s.total.toFixed(2)}`,
+          `Cash: ₹${s.cash.toFixed(2)}`,
+          `Credit: ₹${s.credit.toFixed(2)}`,
+          `Card: ₹${s.card.toFixed(2)}`,
+          `UPI: ₹${s.upi.toFixed(2)}`
+        ].join('\n');
+      }
+
+      if (cmd === 'customer today' || cmd === 'customer month') {
+        const isToday = cmd === 'customer today';
+        const heading = isToday ? 'CUSTOMER TODAY' : 'CUSTOMER MONTH';
+        const bills = await fetchClientBills(clientPhone, isToday ? 'today' : 'month');
+        if (!bills.length) return `👤 ${heading} (${clientPhone})\nNo bills found.`;
+
+        const custMap = new Map();
+        for (const b of bills) {
+          const cust = String(b.customer_name || 'Walk-in Customer').trim();
+          const amt = Number(b.final_total ?? b.total_amount ?? b.subtotal ?? 0);
+          custMap.set(cust, (custMap.get(cust) || 0) + amt);
+        }
+
+        const lines = [`👤 ${heading} (${clientPhone})`];
+        for (const [cust, amt] of custMap.entries()) {
+          lines.push(`• ${cust} — ₹${amt.toFixed(2)}`);
+        }
+        return lines.join('\n');
+      }
+
+      if (cmd === 'product today' || cmd === 'product month') {
+        const isToday = cmd === 'product today';
+        const heading = isToday ? 'PRODUCT TODAY' : 'PRODUCT MONTH';
+        const bills = await fetchClientBills(clientPhone, isToday ? 'today' : 'month');
+        const products = extractProductQtyFromBills(bills);
+        if (!products.length) {
+          return `📦 ${heading} (${clientPhone})\nNo item quantities found in bill text.`;
+        }
+
+        const lines = [`📦 ${heading} (${clientPhone})`];
+        for (const [prod, qty] of products) {
+          lines.push(`• ${prod}: Qty ${qty}`);
+        }
+        return lines.join('\n');
+      }
+
+      return null;
+    }
+
+    async function processIncomingBotCommands() {
+      if (!currentUser || currentUser.phone_number !== BOT_NUMBER) return;
+
+      const { data: incoming } = await sb
+        .from('chat_messages')
+        .select('*')
+        .eq('receiver_phone', BOT_NUMBER)
+        .eq('msg_type', 'text')
+        .order('created_at', { ascending: true })
+        .limit(30);
+
+      for (const msg of (incoming || [])) {
+        if (!msg || processedBotMsgIds.has(msg.id)) continue;
+        processedBotMsgIds.add(msg.id);
+
+        const { data: repliesAfter } = await sb
+          .from('chat_messages')
+          .select('id')
+          .eq('sender_phone', BOT_NUMBER)
+          .eq('receiver_phone', msg.sender_phone)
+          .gt('created_at', msg.created_at)
+          .limit(1);
+
+        if (repliesAfter && repliesAfter.length > 0) continue;
+
+        try {
+          const replyText = await buildPosCommandReply(msg.sender_phone, msg.content);
+          if (replyText) {
+            await sb.from('chat_messages').insert({
+              sender_phone: BOT_NUMBER,
+              receiver_phone: msg.sender_phone,
+              msg_type: 'text',
+              content: replyText,
+              status: 'sent'
+            });
+            if (activePeer === msg.sender_phone) {
+              await syncMessagesIncremental(false);
+            }
+          }
+        } catch (err) {
+          await sb.from('chat_messages').insert({
+            sender_phone: BOT_NUMBER,
+            receiver_phone: msg.sender_phone,
+            msg_type: 'text',
+            content: `⚠️ Error pulling POS data: ${err.message}`,
+            status: 'sent'
+          });
+        }
       }
     }
 
@@ -968,6 +1059,7 @@
         if (window._tbRealtimeCh) sb.removeChannel(window._tbRealtimeCh);
         window._tbRealtimeCh = sb.channel('tb-instant-' + currentUser.phone_number)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, async () => {
+            await processIncomingBotCommands();
             if (activePeer && document.getElementById('chat-screen').classList.contains('active')) {
               await sb.from('chat_messages')
                 .update({ status: 'read' })
@@ -985,6 +1077,8 @@
       if (window._tbPoll) clearInterval(window._tbPoll);
       window._tbPoll = setInterval(async () => {
         if (!currentUser) return;
+
+        await processIncomingBotCommands();
 
         await sb.from('chat_messages')
           .update({ status: 'delivered' })

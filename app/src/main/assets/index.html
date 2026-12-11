@@ -407,9 +407,9 @@
       if (!file || !activePeer) return;
 
       // Guard against oversized base64 payloads in database rows
-      if (file.size > 4 * 1024 * 1024) {
+      if (file.size > 7 * 1024 * 1024) {
         input.value = '';
-        return alert('Please choose a file smaller than 4 MB.');
+        return alert('Please choose a file smaller than 7 MB.');
       }
 
       const reader = new FileReader();

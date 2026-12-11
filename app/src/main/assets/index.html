@@ -22,7 +22,7 @@
     .sent { background: #dcf8c6; align-self: flex-end; }
     .received { background: white; align-self: flex-start; }
     .msg img { max-width: 210px; border-radius: 6px; display: block; margin-bottom: 4px; }
-    .msg audio { width: 210px; height: 36px; display: block; margin-bottom: 4px; }
+    .msg audio { width: 215px; height: 36px; display: block; margin-bottom: 4px; }
     .msg-meta { font-size: 11px; color: #555; display: flex; justify-content: flex-end; gap: 4px; align-items: center; }
     .tick { font-weight: bold; letter-spacing: -2px; color: #667781; }
     .tick.read { color: #1d9bf0; }
@@ -120,6 +120,8 @@
     let incomingCallData = null;
     let muted = false;
     let addedIceKeys = new Set();
+    let ignoredCallIds = new Set();
+    let renderedMessageSnapshot = new Map();
 
     // Voice message recording state
     let voiceMediaRecorder = null;
@@ -131,6 +133,14 @@
 
     if (currentUser && currentUser.phone_number) {
       openContactsScreen();
+    }
+
+    function registerBackgroundWatcher(phone) {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.startCallWatcher && phone) {
+          window.AndroidBridge.startCallWatcher(phone);
+        }
+      } catch (_) {}
     }
 
     function startRingtone() {
@@ -161,6 +171,7 @@
 
     function backToContacts() {
       activePeer = null;
+      renderedMessageSnapshot.clear();
       showScreen('contacts-screen');
       loadContacts();
     }
@@ -187,9 +198,11 @@
 
     async function openContactsScreen() {
       document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;
+      registerBackgroundWatcher(currentUser.phone_number);
       showScreen('contacts-screen');
       await loadContacts();
-      startPolling();
+      subscribeRealtimeFast();
+      startFastSync();
     }
 
     async function addContact() {
@@ -222,13 +235,16 @@
 
     async function openChat(phone, name) {
       activePeer = phone;
+      renderedMessageSnapshot.clear();
       document.getElementById('chat-with-name').innerText = name;
+      document.getElementById('messages').innerHTML = '';
       showScreen('chat-screen');
       await sb.from('chat_messages')
         .update({ status: 'read' })
         .eq('sender_phone', phone)
-        .eq('receiver_phone', currentUser.phone_number);
-      await loadMessages();
+        .eq('receiver_phone', currentUser.phone_number)
+        .neq('status', 'read');
+      await syncMessagesIncremental(true);
     }
 
     function tickIcon(status) {
@@ -237,38 +253,71 @@
       return `<span class="tick">✓</span>`;
     }
 
-    async function loadMessages() {
+    function isAnyAudioPlaying() {
+      const audios = document.querySelectorAll('#messages audio');
+      for (let i = 0; i < audios.length; i++) {
+        if (!audios[i].paused && !audios[i].ended) return true;
+      }
+      return false;
+    }
+
+    async function syncMessagesIncremental(forceScroll = false) {
       if (!currentUser || !activePeer) return;
       const { data } = await sb.from('chat_messages')
         .select('*')
         .or(`and(sender_phone.eq.${currentUser.phone_number},receiver_phone.eq.${activePeer}),and(sender_phone.eq.${activePeer},receiver_phone.eq.${currentUser.phone_number})`)
         .order('created_at', { ascending: true });
 
+      if (!data) return;
+
       const box = document.getElementById('messages');
-      box.innerHTML = '';
-      (data || []).forEach(renderMessage);
+      const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 90;
+      let addedOrChanged = false;
+
+      for (const m of data) {
+        const sig = `${m.status || 'sent'}|${m.msg_type}|${m.content}`;
+        if (renderedMessageSnapshot.get(m.id) !== sig) {
+          renderedMessageSnapshot.set(m.id, sig);
+          upsertMessageElement(m);
+          addedOrChanged = true;
+        }
+      }
+
+      if (addedOrChanged && (forceScroll || (nearBottom && !isAnyAudioPlaying()))) {
+        box.scrollTop = box.scrollHeight;
+      }
     }
 
-    function renderMessage(m) {
+    function upsertMessageElement(m) {
       const box = document.getElementById('messages');
       const isSent = m.sender_phone === currentUser.phone_number;
-      const div = document.createElement('div');
-      div.className = 'msg ' + (isSent ? 'sent' : 'received');
-
-      let body = `<div>${m.content}</div>`;
-      if (m.msg_type === 'image') {
-        body = `<img src="${m.content}" />`;
-      } else if (m.msg_type === 'voice') {
-        body = `<audio controls preload="metadata" src="${m.content}"></audio>`;
-      }
+      const elId = 'msg-' + m.id;
+      let div = document.getElementById(elId);
 
       const timeStr = m.created_at
         ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : '';
 
-      div.innerHTML = `${body}<div class="msg-meta"><span>${timeStr}</span>${isSent ? tickIcon(m.status || 'sent') : ''}</div>`;
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
+      if (!div) {
+        div = document.createElement('div');
+        div.id = elId;
+        div.className = 'msg ' + (isSent ? 'sent' : 'received');
+
+        let body = `<div>${m.content}</div>`;
+        if (m.msg_type === 'image') {
+          body = `<img src="${m.content}" />`;
+        } else if (m.msg_type === 'voice') {
+          body = `<audio controls preload="metadata" src="${m.content}"></audio>`;
+        }
+
+        div.innerHTML = `${body}<div class="msg-meta"><span>${timeStr}</span>${isSent ? tickIcon(m.status || 'sent') : ''}</div>`;
+        box.appendChild(div);
+      } else if (isSent) {
+        const meta = div.querySelector('.msg-meta');
+        if (meta) {
+          meta.innerHTML = `<span>${timeStr}</span>${tickIcon(m.status || 'sent')}`;
+        }
+      }
     }
 
     async function sendText() {
@@ -286,7 +335,7 @@
       });
 
       if (error) alert('Send error: ' + error.message);
-      else await loadMessages();
+      else await syncMessagesIncremental(true);
     }
 
     async function sendImage() {
@@ -304,7 +353,7 @@
         });
         document.getElementById('img-input').value = '';
         if (error) alert('Image error: ' + error.message);
-        else await loadMessages();
+        else await syncMessagesIncremental(true);
       };
       reader.readAsDataURL(file);
     }
@@ -342,7 +391,7 @@
                 status: 'sent'
               });
               if (error) alert('Voice send error: ' + error.message);
-              else await loadMessages();
+              else await syncMessagesIncremental(true);
             };
             reader.readAsDataURL(blob);
           };
@@ -458,23 +507,82 @@
       }
     }
 
+    function getTargetCallId() {
+      if (currentCallId) return currentCallId;
+      if (incomingCallData && incomingCallData.id) return incomingCallData.id;
+      return null;
+    }
+
     async function hangupAppCall() {
-      stopRingtone();
-      if (currentCallId) {
-        await sb.from('chat_calls').update({ status: 'ended' }).eq('id', currentCallId);
+      const callIdToEnd = getTargetCallId();
+      if (callIdToEnd) {
+        ignoredCallIds.add(callIdToEnd);
       }
+
       resetCallUI();
+
+      try {
+        if (callIdToEnd) {
+          await sb.from('chat_calls')
+            .update({ status: 'ended' })
+            .eq('id', callIdToEnd);
+        }
+
+        if (currentUser && currentUser.phone_number) {
+          await sb.from('chat_calls')
+            .update({ status: 'ended' })
+            .eq('caller_phone', currentUser.phone_number)
+            .in('status', ['ringing', 'accepted']);
+
+          if (activePeer) {
+            await sb.from('chat_calls')
+              .update({ status: 'ended' })
+              .eq('caller_phone', activePeer)
+              .eq('receiver_phone', currentUser.phone_number)
+              .in('status', ['ringing', 'accepted']);
+          }
+        }
+      } catch (_) {}
     }
 
     function resetCallUI() {
       stopRingtone();
-      if (pc) { pc.close(); pc = null; }
-      if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+      try {
+        if (pc) {
+          pc.ontrack = null;
+          pc.onicecandidate = null;
+          pc.close();
+        }
+      } catch (_) {}
+      pc = null;
+
+      try {
+        if (localStream) {
+          localStream.getTracks().forEach(t => {
+            try { t.stop(); } catch (_) {}
+          });
+        }
+      } catch (_) {}
+      localStream = null;
+
+      try {
+        const remoteEl = document.getElementById('remote-audio');
+        if (remoteEl) {
+          remoteEl.pause();
+          remoteEl.srcObject = null;
+        }
+      } catch (_) {}
+
       currentCallId = null;
       incomingCallData = null;
       muted = false;
-      document.getElementById('mute-toggle').innerText = '🎤';
-      document.getElementById('call-box').style.display = 'none';
+      addedIceKeys.clear();
+
+      const muteBtn = document.getElementById('mute-toggle');
+      if (muteBtn) muteBtn.innerText = '🎤';
+
+      const callBox = document.getElementById('call-box');
+      if (callBox) callBox.style.display = 'none';
     }
 
     function toggleMuteAudio() {
@@ -484,7 +592,25 @@
       document.getElementById('mute-toggle').innerText = muted ? '🔇' : '🎤';
     }
 
-    function startPolling() {
+    function subscribeRealtimeFast() {
+      try {
+        if (window._tbRealtimeCh) sb.removeChannel(window._tbRealtimeCh);
+        window._tbRealtimeCh = sb.channel('tb-instant-' + currentUser.phone_number)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, async () => {
+            if (activePeer && document.getElementById('chat-screen').classList.contains('active')) {
+              await sb.from('chat_messages')
+                .update({ status: 'read' })
+                .eq('sender_phone', activePeer)
+                .eq('receiver_phone', currentUser.phone_number)
+                .neq('status', 'read');
+              await syncMessagesIncremental(false);
+            }
+          })
+          .subscribe();
+      } catch (_) {}
+    }
+
+    function startFastSync() {
       if (window._tbPoll) clearInterval(window._tbPoll);
       window._tbPoll = setInterval(async () => {
         if (!currentUser) return;
@@ -500,7 +626,7 @@
             .eq('sender_phone', activePeer)
             .eq('receiver_phone', currentUser.phone_number)
             .neq('status', 'read');
-          await loadMessages();
+          await syncMessagesIncremental(false);
         }
 
         if (!currentCallId) {
@@ -511,34 +637,37 @@
             .order('created_at', { ascending: false })
             .limit(1);
 
-          if (ringing && ringing.length > 0 && ringing[0].offer) {
+          if (ringing && ringing.length > 0 && ringing[0].offer && !ignoredCallIds.has(ringing[0].id)) {
             incomingCallData = ringing[0];
             currentCallId = ringing[0].id;
             showCallUI(ringing[0].caller_phone, 'Incoming Call...', true);
             startRingtone();
           }
         } else {
+          if (ignoredCallIds.has(currentCallId)) {
+            resetCallUI();
+            return;
+          }
+
           const { data: activeRow } = await sb.from('chat_calls')
             .select('*')
             .eq('id', currentCallId)
             .maybeSingle();
 
-          if (activeRow) {
-            if (activeRow.status === 'ended') {
-              resetCallUI();
-              return;
-            }
-            if (activeRow.status === 'accepted' && activeRow.answer && pc && !pc.currentRemoteDescription) {
-              await pc.setRemoteDescription(new RTCSessionDescription(activeRow.answer));
-              document.getElementById('call-sub').innerText = 'Connected';
-            }
-            if (pc && pc.remoteDescription) {
-              await applyIceList(activeRow.callee_candidates, 'callee');
-              await applyIceList(activeRow.caller_candidates, 'caller');
-            }
+          if (!activeRow || activeRow.status === 'ended') {
+            resetCallUI();
+            return;
+          }
+          if (activeRow.status === 'accepted' && activeRow.answer && pc && !pc.currentRemoteDescription) {
+            await pc.setRemoteDescription(new RTCSessionDescription(activeRow.answer));
+            document.getElementById('call-sub').innerText = 'Connected';
+          }
+          if (pc && pc.remoteDescription) {
+            await applyIceList(activeRow.callee_candidates, 'callee');
+            await applyIceList(activeRow.caller_candidates, 'caller');
           }
         }
-      }, 2000);
+      }, 900);
     }
 
     function logout() {

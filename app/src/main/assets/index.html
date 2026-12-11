@@ -100,8 +100,8 @@
   <audio id="remote-audio" autoplay></audio>
 
   <script>
-    const SUPABASE_URL = 'YOUR_SUPABASE_URL';
-    const SUPABASE_KEY = 'YOUR_SUPABASE_ANON_KEY';
+    const SUPABASE_URL = 'https://ibqdujwkwgqptajgpjll.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlicWR1andrd2dxcHRhamdwamxsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2Nzk3ODMsImV4cCI6MjExMTI1NTc4M30.KmPNvy8aEnL3GyYS03lS0dW7slnRMaddIN0B0N_qw30';
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
     let currentUser = JSON.parse(localStorage.getItem('tb_chat_user'));
@@ -135,7 +135,9 @@
         .eq('is_active', true)
         .single();
 
-      if (error || !data) return alert('Invalid Client ID or Access Key');
+      if (error || !data) {
+        return alert('Verification failed: ' + (error ? error.message : 'No matching client found'));
+      }
 
       localStorage.setItem('tb_chat_user', JSON.stringify(data));
       currentUser = data;

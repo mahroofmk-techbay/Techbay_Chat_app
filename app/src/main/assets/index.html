@@ -18,17 +18,25 @@
     #contact-list { flex: 1; overflow-y: auto; background: white; }
     .contact-item { padding: 14px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     #messages { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-    .msg { max-width: 78%; padding: 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; }
+    .msg { max-width: 78%; padding: 8px 10px 6px 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; position: relative; }
     .sent { background: #dcf8c6; align-self: flex-end; }
     .received { background: white; align-self: flex-start; }
-    .msg img { max-width: 210px; border-radius: 6px; display: block; }
+    .msg img { max-width: 220px; border-radius: 6px; display: block; margin-bottom: 4px; }
+    .msg-meta { font-size: 11px; color: #555; text-align: right; margin-top: 2px; display: flex; justify-content: flex-end; gap: 4px; align-items: center; }
+    .tick { font-weight: bold; letter-spacing: -2px; color: #667781; }
+    .tick.read { color: #1d9bf0; }
     .invoice-card { border-left: 4px solid #075e54; padding-left: 8px; }
     .emoji-bar { display: flex; gap: 10px; padding: 6px 10px; background: #f7f7f7; overflow-x: auto; font-size: 20px; border-top: 1px solid #e0e0e0; }
     .emoji-bar span { cursor: pointer; }
     .input-bar { display: flex; padding: 8px; background: #f0f0f0; gap: 6px; align-items: center; }
     .input-bar input[type="text"] { flex: 1; margin: 0; border-radius: 20px; border: 1px solid #ccc; }
     .icon-btn { width: auto; padding: 10px 12px; margin: 0; border-radius: 50%; }
-    #call-banner { display: none; background: #1f2937; color: #fff; padding: 10px 14px; justify-content: space-between; align-items: center; }
+    #call-overlay {
+      display: none; position: fixed; inset: 0; background: #0b2d28; color: white;
+      z-index: 999; flex-direction: column; justify-content: space-between; padding: 30px 20px; text-align: center;
+    }
+    .call-actions { display: flex; justify-content: center; gap: 18px; }
+    .call-btn { width: 64px; height: 64px; border-radius: 50%; font-size: 20px; display: flex; align-items: center; justify-content: center; }
   </style>
 </head>
 <body>
@@ -63,17 +71,12 @@
   <!-- 3. CHAT SCREEN -->
   <div id="chat-screen" class="screen">
     <div class="header">
-      <span onclick="showScreen('contacts-screen')" style="cursor:pointer;">← Back</span>
+      <span onclick="backToContacts()" style="cursor:pointer;">← Back</span>
       <b id="chat-with-name">Chat</b>
       <div style="display:flex; gap:6px;">
         <button class="icon-btn" title="Send Invoice" onclick="sendInvoicePrompt()">🧾</button>
-        <button class="icon-btn" title="Call" onclick="startCall()">📞</button>
+        <button class="icon-btn" title="App Call" onclick="startCall()">📞</button>
       </div>
-    </div>
-
-    <div id="call-banner">
-      <span id="call-status">In call...</span>
-      <button style="width:auto; padding:6px 12px; margin:0; background:#dc2626;" onclick="endCall()">Hang Up</button>
     </div>
 
     <div id="messages"></div>
@@ -97,7 +100,26 @@
     </div>
   </div>
 
-  <audio id="remote-audio" autoplay></audio>
+  <!-- IN-APP CALL OVERLAY -->
+  <div id="call-overlay">
+    <div>
+      <div style="opacity:0.75; font-size:14px;">TECHBAY APP CALL</div>
+      <h2 id="call-peer-title" style="margin:10px 0 4px 0;">Calling...</h2>
+      <div id="call-state-text" style="font-size:15px; color:#a7f3d0;">Ringing</div>
+    </div>
+
+    <div id="incoming-controls" style="display:none; gap:20px; justify-content:center;">
+      <button class="call-btn" style="background:#16a34a;" onclick="acceptIncomingCall()">📞</button>
+      <button class="call-btn" style="background:#dc2626;" onclick="rejectOrEndCall()">✕</button>
+    </div>
+
+    <div id="active-call-controls" class="call-actions">
+      <button id="mute-btn" class="call-btn" style="background:#374151;" onclick="toggleMute()">🎤</button>
+      <button class="call-btn" style="background:#dc2626;" onclick="rejectOrEndCall()">📞</button>
+    </div>
+  </div>
+
+  <audio id="remote-audio" autoplay playsinline></audio>
 
   <script>
     const SUPABASE_URL = 'https://ibqdujwkwgqptajgpjll.supabase.co';
@@ -109,6 +131,9 @@
     let peerConnection = null;
     let localStream = null;
     let activeCallId = null;
+    let pendingIncomingCall = null;
+    let isMuted = false;
+    let appliedRemoteCandidates = new Set();
 
     const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
@@ -122,6 +147,11 @@
     function showScreen(id) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.getElementById(id).classList.add('active');
+    }
+
+    function backToContacts() {
+      activePeer = null;
+      showScreen('contacts-screen');
     }
 
     async function activateClient() {
@@ -148,7 +178,31 @@
       document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;
       showScreen('contacts-screen');
       loadContacts();
+      markIncomingAsDelivered();
       subscribeRealtime();
+    }
+
+    async function markIncomingAsDelivered() {
+      if (!currentUser) return;
+      await sb.from('chat_messages')
+        .update({ status: 'delivered' })
+        .eq('receiver_phone', currentUser.phone_number)
+        .eq('status', 'sent');
+    }
+
+    async function markChatAsRead(peerPhone) {
+      if (!currentUser || !peerPhone) return;
+      await sb.from('chat_messages')
+        .update({ status: 'read' })
+        .eq('sender_phone', peerPhone)
+        .eq('receiver_phone', currentUser.phone_number)
+        .neq('status', 'read');
+    }
+
+    function tickHtml(status) {
+      if (status === 'read') return `<span class="tick read">✓✓</span>`;
+      if (status === 'delivered') return `<span class="tick">✓✓</span>`;
+      return `<span class="tick">✓</span>`;
     }
 
     async function addContact() {
@@ -185,7 +239,8 @@
       activePeer = phone;
       document.getElementById('chat-with-name').innerText = `${name} (${phone})`;
       showScreen('chat-screen');
-      loadMessages();
+      await markChatAsRead(phone);
+      await loadMessages();
     }
 
     async function loadMessages() {
@@ -201,24 +256,41 @@
 
     function renderMessage(m) {
       const box = document.getElementById('messages');
-      const div = document.createElement('div');
-      div.className = 'msg ' + (m.sender_phone === currentUser.phone_number ? 'sent' : 'received');
+      const isSent = m.sender_phone === currentUser.phone_number;
+      let div = document.getElementById('msg-' + m.id);
 
+      if (!div) {
+        div = document.createElement('div');
+        div.id = 'msg-' + m.id;
+        box.appendChild(div);
+      }
+
+      div.className = 'msg ' + (isSent ? 'sent' : 'received');
+
+      let bodyHtml = '';
       if (m.msg_type === 'image') {
-        div.innerHTML = `<img src="${m.content}" />`;
+        bodyHtml = `<img src="${m.content}" alt="Image" />`;
       } else if (m.msg_type === 'invoice' && m.invoice_data) {
-        div.innerHTML = `
+        bodyHtml = `
           <div class="invoice-card">
             <b>INVOICE #${m.invoice_data.bill_no}</b><br>
             <span>Total: ₹${m.invoice_data.total}</span><br>
             <small>${m.invoice_data.note || ''}</small>
           </div>`;
       } else {
-        div.innerText = m.content;
+        bodyHtml = `<div>${escapeHtml(m.content || '')}</div>`;
       }
 
-      box.appendChild(div);
+      const timeStr = m.created_at
+        ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '';
+
+      div.innerHTML = `${bodyHtml}<div class="msg-meta"><span>${timeStr}</span>${isSent ? tickHtml(m.status || 'sent') : ''}</div>`;
       box.scrollTop = box.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, c => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[c]));
     }
 
     function insertEmoji(emoji) {
@@ -233,12 +305,15 @@
       if (!text || !activePeer) return;
       input.value = '';
 
-      await sb.from('chat_messages').insert({
+      const { data } = await sb.from('chat_messages').insert({
         sender_phone: currentUser.phone_number,
         receiver_phone: activePeer,
         msg_type: 'text',
-        content: text
-      });
+        content: text,
+        status: 'sent'
+      }).select().single();
+
+      if (data) renderMessage(data);
     }
 
     async function sendInvoicePrompt() {
@@ -249,113 +324,260 @@
       if (!total) return;
       const note = prompt('Optional note / items:') || '';
 
-      await sb.from('chat_messages').insert({
+      const { data } = await sb.from('chat_messages').insert({
         sender_phone: currentUser.phone_number,
         receiver_phone: activePeer,
         msg_type: 'invoice',
         content: `Invoice #${billNo} - ₹${total}`,
-        invoice_data: { bill_no: billNo, total: total, note: note }
+        invoice_data: { bill_no: billNo, total: total, note: note },
+        status: 'sent'
+      }).select().single();
+
+      if (data) renderMessage(data);
+    }
+
+    function compressImageToDataUrl(file, maxWidth = 900, quality = 0.72) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = e => {
+          const img = new Image();
+          img.onload = () => {
+            const scale = Math.min(1, maxWidth / img.width);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
       });
     }
 
     async function sendImage() {
-      const file = document.getElementById('img-input').files[0];
+      const input = document.getElementById('img-input');
+      const file = input.files[0];
       if (!file || !activePeer) return;
-      const fileName = `${Date.now()}_${file.name}`;
-      const { error } = await sb.storage.from('chat-media').upload(fileName, file);
-      if (error) return alert('Image upload failed');
 
-      const { data } = sb.storage.from('chat-media').getPublicUrl(fileName);
-      await sb.from('chat_messages').insert({
+      let imageUrl = null;
+      const safeName = `${Date.now()}_${currentUser.phone_number}.jpg`;
+
+      try {
+        const compressedDataUrl = await compressImageToDataUrl(file);
+        const blob = await (await fetch(compressedDataUrl)).blob();
+        const { error: uploadErr } = await sb.storage
+          .from('chat-media')
+          .upload(safeName, blob, { contentType: 'image/jpeg', upsert: true });
+
+        if (!uploadErr) {
+          const { data: pub } = sb.storage.from('chat-media').getPublicUrl(safeName);
+          imageUrl = pub.publicUrl;
+        } else {
+          imageUrl = compressedDataUrl;
+        }
+      } catch (err) {
+        alert('Image preparation failed: ' + err.message);
+        input.value = '';
+        return;
+      }
+
+      input.value = '';
+
+      const { data: msgRow, error: insErr } = await sb.from('chat_messages').insert({
         sender_phone: currentUser.phone_number,
         receiver_phone: activePeer,
         msg_type: 'image',
-        content: data.publicUrl
-      });
+        content: imageUrl,
+        status: 'sent'
+      }).select().single();
+
+      if (insErr) return alert('Could not send image: ' + insErr.message);
+      if (msgRow) renderMessage(msgRow);
     }
 
-    async function setupAudio() {
+    // --- IN-APP VOICE CALL (WebRTC + Supabase Signaling) ---
+    async function initPeerConnection(isCaller, callId) {
+      appliedRemoteCandidates.clear();
       localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       peerConnection = new RTCPeerConnection(rtcConfig);
+
       localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+
       peerConnection.ontrack = event => {
-        document.getElementById('remote-audio').srcObject = event.streams[0];
+        const audioEl = document.getElementById('remote-audio');
+        audioEl.srcObject = event.streams[0];
+        audioEl.play().catch(() => {});
       };
+
+      peerConnection.onicecandidate = async event => {
+        if (!event.candidate || !callId) return;
+        const col = isCaller ? 'caller_candidates' : 'callee_candidates';
+        const { data: cur } = await sb.from('chat_calls').select(col).eq('id', callId).single();
+        const list = Array.isArray(cur?.[col]) ? cur[col] : [];
+        list.push(event.candidate.toJSON());
+        await sb.from('chat_calls').update({ [col]: list }).eq('id', callId);
+      };
+    }
+
+    async function flushRemoteCandidates(candidates, rolePrefix) {
+      if (!peerConnection || !peerConnection.remoteDescription || !Array.isArray(candidates)) return;
+      for (let i = 0; i < candidates.length; i++) {
+        const key = `${rolePrefix}-${i}`;
+        if (!appliedRemoteCandidates.has(key)) {
+          appliedRemoteCandidates.add(key);
+          try {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(candidates[i]));
+          } catch (_) {}
+        }
+      }
     }
 
     async function startCall() {
       if (!activePeer) return;
-      await setupAudio();
-      const offer = await peerConnection.createOffer();
-      await peerConnection.setLocalDescription(offer);
+      openCallOverlay(activePeer, 'Calling...', false);
 
-      const { data } = await sb.from('chat_calls').insert({
-        caller_phone: currentUser.phone_number,
-        receiver_phone: activePeer,
-        status: 'ringing',
-        offer: offer
-      }).select().single();
+      try {
+        const { data: created, error } = await sb.from('chat_calls').insert({
+          caller_phone: currentUser.phone_number,
+          receiver_phone: activePeer,
+          status: 'ringing',
+          caller_candidates: [],
+          callee_candidates: []
+        }).select().single();
 
-      activeCallId = data.id;
-      document.getElementById('call-banner').style.display = 'flex';
-      document.getElementById('call-status').innerText = `Calling ${activePeer}...`;
+        if (error || !created) throw new Error(error?.message || 'Call record failed');
+        activeCallId = created.id;
+
+        await initPeerConnection(true, activeCallId);
+        const offer = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offer);
+
+        await sb.from('chat_calls').update({ offer: offer }).eq('id', activeCallId);
+      } catch (err) {
+        alert('Call failed: ' + err.message);
+        cleanupCallState();
+      }
     }
 
-    async function handleIncomingCall(call) {
-      const accept = confirm(`Incoming call from ${call.caller_phone}. Answer?`);
-      if (!accept) {
-        await sb.from('chat_calls').update({ status: 'ended' }).eq('id', call.id);
-        return;
-      }
-
-      activePeer = call.caller_phone;
+    function showIncomingCallUI(call) {
+      pendingIncomingCall = call;
       activeCallId = call.id;
+      openCallOverlay(call.caller_phone, 'Incoming App Call...', true);
+    }
+
+    async function acceptIncomingCall() {
+      if (!pendingIncomingCall) return;
+      const call = pendingIncomingCall;
+      pendingIncomingCall = null;
+      activePeer = call.caller_phone;
       document.getElementById('chat-with-name').innerText = call.caller_phone;
       showScreen('chat-screen');
+      openCallOverlay(call.caller_phone, 'Connecting...', false);
 
-      await setupAudio();
-      await peerConnection.setRemoteDescription(new RTCSessionDescription(call.offer));
-      const answer = await peerConnection.createAnswer();
-      await peerConnection.setLocalDescription(answer);
+      try {
+        await initPeerConnection(false, call.id);
+        await peerConnection.setRemoteDescription(new RTCSessionDescription(call.offer));
+        await flushRemoteCandidates(call.caller_candidates, 'caller');
 
-      await sb.from('chat_calls').update({ status: 'accepted', answer: answer }).eq('id', call.id);
-      document.getElementById('call-banner').style.display = 'flex';
-      document.getElementById('call-status').innerText = `Connected with ${call.caller_phone}`;
+        const answer = await peerConnection.createAnswer();
+        await peerConnection.setLocalDescription(answer);
+
+        await sb.from('chat_calls').update({ status: 'accepted', answer: answer }).eq('id', call.id);
+        document.getElementById('call-state-text').innerText = 'Connected';
+      } catch (err) {
+        alert('Could not connect call: ' + err.message);
+        await rejectOrEndCall();
+      }
     }
 
-    async function endCall() {
+    async function rejectOrEndCall() {
       if (activeCallId) {
         await sb.from('chat_calls').update({ status: 'ended' }).eq('id', activeCallId);
       }
+      cleanupCallState();
+    }
+
+    function cleanupCallState() {
       if (peerConnection) { peerConnection.close(); peerConnection = null; }
       if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
       activeCallId = null;
-      document.getElementById('call-banner').style.display = 'none';
+      pendingIncomingCall = null;
+      isMuted = false;
+      document.getElementById('mute-btn').innerText = '🎤';
+      document.getElementById('call-overlay').style.display = 'none';
+    }
+
+    function openCallOverlay(peerLabel, stateLabel, isIncoming) {
+      document.getElementById('call-peer-title').innerText = peerLabel;
+      document.getElementById('call-state-text').innerText = stateLabel;
+      document.getElementById('incoming-controls').style.display = isIncoming ? 'flex' : 'none';
+      document.getElementById('active-call-controls').style.display = isIncoming ? 'none' : 'flex';
+      document.getElementById('call-overlay').style.display = 'flex';
+    }
+
+    function toggleMute() {
+      if (!localStream) return;
+      isMuted = !isMuted;
+      localStream.getAudioTracks().forEach(t => { t.enabled = !isMuted; });
+      document.getElementById('mute-btn').innerText = isMuted ? '🔇' : '🎤';
     }
 
     function subscribeRealtime() {
-      sb.channel('tb-chat-channel')
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages' }, payload => {
+      sb.channel('tb-chat-v2')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages' }, async payload => {
           const m = payload.new;
-          if ((m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
-              (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)) {
+          if (m.receiver_phone === currentUser.phone_number) {
+            if (activePeer === m.sender_phone && document.getElementById('chat-screen').classList.contains('active')) {
+              await sb.from('chat_messages').update({ status: 'read' }).eq('id', m.id);
+              m.status = 'read';
+            } else {
+              await sb.from('chat_messages').update({ status: 'delivered' }).eq('id', m.id);
+              m.status = 'delivered';
+            }
+          }
+
+          if (activePeer && (
+            (m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
+            (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)
+          )) {
+            renderMessage(m);
+          }
+        })
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_messages' }, payload => {
+          const m = payload.new;
+          if (activePeer && (
+            (m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
+            (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)
+          )) {
             renderMessage(m);
           }
         })
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_calls' }, payload => {
           const call = payload.new;
-          if (call.receiver_phone === currentUser.phone_number && call.status === 'ringing') {
-            handleIncomingCall(call);
+          if (call.receiver_phone === currentUser.phone_number && call.status === 'ringing' && !activeCallId) {
+            showIncomingCallUI(call);
           }
         })
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_calls' }, async payload => {
           const call = payload.new;
-          if (call.id === activeCallId && call.status === 'accepted' && call.answer && peerConnection && !peerConnection.currentRemoteDescription) {
+          if (call.id !== activeCallId) return;
+
+          if (call.status === 'accepted' && call.answer && peerConnection && !peerConnection.currentRemoteDescription) {
             await peerConnection.setRemoteDescription(new RTCSessionDescription(call.answer));
-            document.getElementById('call-status').innerText = `Connected with ${activePeer}`;
+            document.getElementById('call-state-text').innerText = 'Connected';
           }
-          if (call.id === activeCallId && call.status === 'ended') {
-            endCall();
+
+          if (peerConnection && peerConnection.remoteDescription) {
+            await flushRemoteCandidates(call.callee_candidates, 'callee');
+            await flushRemoteCandidates(call.caller_candidates, 'caller');
+          }
+
+          if (call.status === 'ended') {
+            cleanupCallState();
           }
         })
         .subscribe();

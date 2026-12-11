@@ -18,16 +18,18 @@
     #contact-list { flex: 1; overflow-y: auto; background: white; }
     .contact-item { padding: 14px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     #messages { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-    .msg { max-width: 78%; padding: 8px 10px 6px 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; }
+    .msg { max-width: 80%; padding: 8px 10px 6px 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; }
     .sent { background: #dcf8c6; align-self: flex-end; }
     .received { background: white; align-self: flex-start; }
     .msg img { max-width: 210px; border-radius: 6px; display: block; margin-bottom: 4px; }
+    .msg audio { width: 210px; height: 36px; display: block; margin-bottom: 4px; }
     .msg-meta { font-size: 11px; color: #555; display: flex; justify-content: flex-end; gap: 4px; align-items: center; }
     .tick { font-weight: bold; letter-spacing: -2px; color: #667781; }
     .tick.read { color: #1d9bf0; }
     .input-bar { display: flex; padding: 8px; background: #f0f0f0; gap: 6px; align-items: center; }
     .input-bar input[type="text"] { flex: 1; margin: 0; border-radius: 20px; border: 1px solid #ccc; }
     .icon-btn { width: auto; padding: 10px 12px; margin: 0; border-radius: 50%; }
+    .recording { background: #dc2626 !important; }
     #call-box {
       display: none; position: fixed; inset: 0; background: #0b2d28; color: #fff;
       z-index: 999; flex-direction: column; justify-content: space-between; padding: 36px 20px; text-align: center;
@@ -76,6 +78,7 @@
     <div class="input-bar">
       <input type="file" id="img-input" accept="image/*" style="display:none;" onchange="sendImage()" />
       <button type="button" class="icon-btn" onclick="document.getElementById('img-input').click()">📷</button>
+      <button type="button" id="voice-btn" class="icon-btn" onclick="toggleVoiceRecord()">🎙️</button>
       <input type="text" id="msg-text" placeholder="Type message or emoji..." />
       <button type="button" class="icon-btn" onclick="sendText()">➤</button>
     </div>
@@ -118,10 +121,32 @@
     let muted = false;
     let addedIceKeys = new Set();
 
+    // Voice message recording state
+    let voiceMediaRecorder = null;
+    let voiceChunks = [];
+    let voiceStream = null;
+    let isRecordingVoice = false;
+
     const rtcCfg = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
     if (currentUser && currentUser.phone_number) {
       openContactsScreen();
+    }
+
+    function startRingtone() {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.startIncomingRingtone) {
+          window.AndroidBridge.startIncomingRingtone();
+        }
+      } catch (_) {}
+    }
+
+    function stopRingtone() {
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.stopIncomingRingtone) {
+          window.AndroidBridge.stopIncomingRingtone();
+        }
+      } catch (_) {}
     }
 
     function fillPreset(id, key) {
@@ -230,9 +255,12 @@
       const div = document.createElement('div');
       div.className = 'msg ' + (isSent ? 'sent' : 'received');
 
-      const body = m.msg_type === 'image'
-        ? `<img src="${m.content}" />`
-        : `<div>${m.content}</div>`;
+      let body = `<div>${m.content}</div>`;
+      if (m.msg_type === 'image') {
+        body = `<img src="${m.content}" />`;
+      } else if (m.msg_type === 'voice') {
+        body = `<audio controls preload="metadata" src="${m.content}"></audio>`;
+      }
 
       const timeStr = m.created_at
         ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -279,6 +307,63 @@
         else await loadMessages();
       };
       reader.readAsDataURL(file);
+    }
+
+    async function toggleVoiceRecord() {
+      if (!activePeer) return;
+      const btn = document.getElementById('voice-btn');
+
+      if (!isRecordingVoice) {
+        try {
+          voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          voiceChunks = [];
+          voiceMediaRecorder = new MediaRecorder(voiceStream);
+
+          voiceMediaRecorder.ondataavailable = e => {
+            if (e.data && e.data.size > 0) voiceChunks.push(e.data);
+          };
+
+          voiceMediaRecorder.onstop = async () => {
+            const mimeType = voiceMediaRecorder.mimeType || 'audio/webm';
+            const blob = new Blob(voiceChunks, { type: mimeType });
+            if (voiceStream) {
+              voiceStream.getTracks().forEach(t => t.stop());
+              voiceStream = null;
+            }
+            if (blob.size === 0) return;
+
+            const reader = new FileReader();
+            reader.onload = async () => {
+              const { error } = await sb.from('chat_messages').insert({
+                sender_phone: currentUser.phone_number,
+                receiver_phone: activePeer,
+                msg_type: 'voice',
+                content: reader.result,
+                status: 'sent'
+              });
+              if (error) alert('Voice send error: ' + error.message);
+              else await loadMessages();
+            };
+            reader.readAsDataURL(blob);
+          };
+
+          voiceMediaRecorder.start();
+          isRecordingVoice = true;
+          btn.innerText = '⏹';
+          btn.classList.add('recording');
+        } catch (err) {
+          alert('Microphone permission/error: ' + (err.message || err));
+        }
+      } else {
+        isRecordingVoice = false;
+        btn.innerText = '🎙️';
+        btn.classList.remove('recording');
+        try {
+          if (voiceMediaRecorder && voiceMediaRecorder.state !== 'inactive') {
+            voiceMediaRecorder.stop();
+          }
+        } catch (_) {}
+      }
     }
 
     async function setupWebRTC(isCaller, callId) {
@@ -349,6 +434,7 @@
     }
 
     async function answerAppCall() {
+      stopRingtone();
       if (!incomingCallData) return;
       const call = incomingCallData;
       incomingCallData = null;
@@ -373,6 +459,7 @@
     }
 
     async function hangupAppCall() {
+      stopRingtone();
       if (currentCallId) {
         await sb.from('chat_calls').update({ status: 'ended' }).eq('id', currentCallId);
       }
@@ -380,6 +467,7 @@
     }
 
     function resetCallUI() {
+      stopRingtone();
       if (pc) { pc.close(); pc = null; }
       if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
       currentCallId = null;
@@ -427,6 +515,7 @@
             incomingCallData = ringing[0];
             currentCallId = ringing[0].id;
             showCallUI(ringing[0].caller_phone, 'Incoming Call...', true);
+            startRingtone();
           }
         } else {
           const { data: activeRow } = await sb.from('chat_calls')
@@ -453,6 +542,7 @@
     }
 
     function logout() {
+      stopRingtone();
       localStorage.removeItem('tb_chat_user');
       location.reload();
     }

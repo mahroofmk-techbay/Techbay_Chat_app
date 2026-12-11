@@ -200,36 +200,36 @@
       loadContacts();
     }
 
-  async function activateClient() {
-  const clientId = document.getElementById('client-id').value.trim();
-  const accessKey = document.getElementById('access-key').value.trim();
-  if (!clientId || !accessKey) return alert('Enter Client ID and Access Key');
+    async function activateClient() {
+      const clientId = document.getElementById('client-id').value.trim();
+      const accessKey = document.getElementById('access-key').value.trim();
+      if (!clientId || !accessKey) return alert('Enter Client ID and Access Key');
 
-  let { data, error } = await sb.from('chat_clients')
-    .select('*')
-    .eq('client_id', clientId)
-    .eq('access_key', accessKey)
-    .eq('is_active', true)
-    .maybeSingle();
+      let { data, error } = await sb.from('chat_clients')
+        .select('*')
+        .eq('client_id', clientId)
+        .eq('access_key', accessKey)
+        .eq('is_active', true)
+        .maybeSingle();
 
-  if (!data && !error) {
-    const fallback = await sb.from('chat_clients')
-      .select('*')
-      .eq('phone_number', clientId)
-      .eq('access_key', accessKey)
-      .eq('is_active', true)
-      .maybeSingle();
-    data = fallback.data;
-    error = fallback.error;
-  }
+      if (!data && !error) {
+        const fallback = await sb.from('chat_clients')
+          .select('*')
+          .eq('phone_number', clientId)
+          .eq('access_key', accessKey)
+          .eq('is_active', true)
+          .maybeSingle();
+        data = fallback.data;
+        error = fallback.error;
+      }
 
-  if (error) return alert('DB Error: ' + error.message);
-  if (!data) return alert('Invalid Client ID or Access Key (or inactive account)');
+      if (error) return alert('DB Error: ' + error.message);
+      if (!data) return alert('Invalid Client ID or Access Key');
 
-  currentUser = data;
-  localStorage.setItem('tb_chat_user', JSON.stringify(data));
-  openContactsScreen();
-}
+      currentUser = data;
+      localStorage.setItem('tb_chat_user', JSON.stringify(data));
+      openContactsScreen();
+    }
 
     async function openContactsScreen() {
       document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;
@@ -706,7 +706,7 @@
     }
 
     // =====================================================================
-    // TECHBAY BILLING REPORT COMMANDS FOR 8848100980
+    // TECHBAY BILLING REPORT COMMANDS FOR 8848100980 (PHONE-LINKED)
     // =====================================================================
 
     function getPeriodStartIso(period) {
@@ -768,28 +768,91 @@
       return Array.from(qtyMap.entries());
     }
 
-    async function fetchClientBills(clientPhone, period) {
+    async function resolveBillingClientId(senderPhone) {
+      const cleanPhone = String(senderPhone || '').trim();
+      if (!cleanPhone) return null;
+
+      // 1. Check chat_clients for an explicit linked billing client_id
+      const { data: chatClient } = await sb
+        .from('chat_clients')
+        .select('*')
+        .eq('phone_number', cleanPhone)
+        .maybeSingle();
+
+      if (chatClient) {
+        const linkedId = chatClient.billing_client_id || chatClient.workspace_id || chatClient.pos_client_id;
+        if (linkedId) return String(linkedId).trim();
+      }
+
+      // 2. Check client_workspaces by phone number or client_id
+      const { data: workspaces } = await sb
+        .from('client_workspaces')
+        .select('*')
+        .eq('is_active', true)
+        .limit(200);
+
+      if (Array.isArray(workspaces)) {
+        const match = workspaces.find(w => {
+          const wPhone = String(w.phone_number ?? w.phone ?? w.mobile ?? '').trim();
+          const wCid = String(w.client_id ?? '').trim();
+          return wPhone === cleanPhone || wCid === cleanPhone;
+        });
+        if (match && match.client_id) {
+          return String(match.client_id).trim();
+        }
+      }
+
+      // 3. Fallback: check if bills already use this phone number as client_id
+      const { data: directBills } = await sb
+        .from('bills')
+        .select('client_id')
+        .eq('client_id', cleanPhone)
+        .limit(1);
+
+      if (directBills && directBills.length > 0) {
+        return cleanPhone;
+      }
+
+      return null;
+    }
+
+    async function fetchClientBillsByPhone(senderPhone, period) {
+      const billingClientId = await resolveBillingClientId(senderPhone);
+      if (!billingClientId) {
+        return { found: false, billingClientId: null, bills: [] };
+      }
+
       const startIso = getPeriodStartIso(period);
       const { data, error } = await sb
         .from('bills')
         .select('*')
-        .eq('client_id', clientPhone)
+        .eq('client_id', billingClientId)
         .gte('created_at', startIso)
         .order('created_at', { ascending: false });
 
       if (error) throw new Error(error.message);
-      return data || [];
+      return { found: true, billingClientId, bills: data || [] };
     }
 
-    async function buildPosCommandReply(clientPhone, rawMsg) {
+    async function buildPosCommandReply(senderPhone, rawMsg) {
       const cmd = String(rawMsg || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const isReportCmd = [
+        'today', 'month', 'year',
+        'customer today', 'customer month',
+        'product today', 'product month'
+      ].includes(cmd);
+
+      if (!isReportCmd) return null;
 
       if (cmd === 'today' || cmd === 'month' || cmd === 'year') {
         const heading = cmd === 'today' ? 'TODAY SALE' : cmd === 'month' ? 'MONTH SALE' : 'YEAR SALE';
-        const bills = await fetchClientBills(clientPhone, cmd);
-        const s = summarizeBills(bills);
+        const res = await fetchClientBillsByPhone(senderPhone, cmd);
+        if (!res.found) {
+          return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
+        }
+        const s = summarizeBills(res.bills);
         return [
-          `📊 ${heading} (${clientPhone})`,
+          `📊 ${heading} (${res.billingClientId})`,
           `Total Sale: ₹${s.total.toFixed(2)}`,
           `Cash: ₹${s.cash.toFixed(2)}`,
           `Credit: ₹${s.credit.toFixed(2)}`,
@@ -801,17 +864,20 @@
       if (cmd === 'customer today' || cmd === 'customer month') {
         const isToday = cmd === 'customer today';
         const heading = isToday ? 'CUSTOMER TODAY' : 'CUSTOMER MONTH';
-        const bills = await fetchClientBills(clientPhone, isToday ? 'today' : 'month');
-        if (!bills.length) return `👤 ${heading} (${clientPhone})\nNo bills found.`;
+        const res = await fetchClientBillsByPhone(senderPhone, isToday ? 'today' : 'month');
+        if (!res.found) {
+          return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
+        }
+        if (!res.bills.length) return `👤 ${heading} (${res.billingClientId})\nNo bills found.`;
 
         const custMap = new Map();
-        for (const b of bills) {
+        for (const b of res.bills) {
           const cust = String(b.customer_name || 'Walk-in Customer').trim();
           const amt = Number(b.final_total ?? b.total_amount ?? b.subtotal ?? 0);
           custMap.set(cust, (custMap.get(cust) || 0) + amt);
         }
 
-        const lines = [`👤 ${heading} (${clientPhone})`];
+        const lines = [`👤 ${heading} (${res.billingClientId})`];
         for (const [cust, amt] of custMap.entries()) {
           lines.push(`• ${cust} — ₹${amt.toFixed(2)}`);
         }
@@ -821,13 +887,16 @@
       if (cmd === 'product today' || cmd === 'product month') {
         const isToday = cmd === 'product today';
         const heading = isToday ? 'PRODUCT TODAY' : 'PRODUCT MONTH';
-        const bills = await fetchClientBills(clientPhone, isToday ? 'today' : 'month');
-        const products = extractProductQtyFromBills(bills);
+        const res = await fetchClientBillsByPhone(senderPhone, isToday ? 'today' : 'month');
+        if (!res.found) {
+          return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
+        }
+        const products = extractProductQtyFromBills(res.bills);
         if (!products.length) {
-          return `📦 ${heading} (${clientPhone})\nNo item quantities found in bill text.`;
+          return `📦 ${heading} (${res.billingClientId})\nNo item quantities found in bill text.`;
         }
 
-        const lines = [`📦 ${heading} (${clientPhone})`];
+        const lines = [`📦 ${heading} (${res.billingClientId})`];
         for (const [prod, qty] of products) {
           lines.push(`• ${prod}: Qty ${qty}`);
         }

@@ -21,6 +21,9 @@ import android.webkit.WebViewClient;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class MainActivity extends Activity {
 
     private WebView webView;
@@ -79,6 +82,20 @@ public class MainActivity extends Activity {
         AndroidBridge(Context ctx) { this.ctx = ctx; }
 
         @JavascriptInterface
+        public void startCallWatcher(String phoneNumber) {
+            if (phoneNumber == null || phoneNumber.trim().isEmpty()) return;
+            runOnUiThread(() -> {
+                Intent svc = new Intent(ctx, CallWatchService.class);
+                svc.putExtra(CallWatchService.EXTRA_PHONE, phoneNumber.trim());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ctx.startForegroundService(svc);
+                } else {
+                    ctx.startService(svc);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void startIncomingRingtone() {
             runOnUiThread(() -> {
                 stopIncomingRingtone();
@@ -104,29 +121,39 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (incomingRingtone != null) {
                     try {
-                        if (incomingRingtone.isPlaying()) {
-                            incomingRingtone.stop();
-                        }
+                        if (incomingRingtone.isPlaying()) incomingRingtone.stop();
                     } catch (Exception ignored) {}
                     incomingRingtone = null;
                 }
+                Intent stopSvcRing = new Intent(ctx, CallWatchService.class);
+                stopSvcRing.setAction(CallWatchService.ACTION_STOP_RING);
+                try {
+                    ctx.startService(stopSvcRing);
+                } catch (Exception ignored) {}
             });
         }
     }
 
     private void requestAppPermissions() {
-        String[] perms = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                ? new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.READ_MEDIA_IMAGES}
-                : new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.READ_EXTERNAL_STORAGE};
+        List<String> neededList = new ArrayList<>();
+        neededList.add(Manifest.permission.RECORD_AUDIO);
+        neededList.add(Manifest.permission.CAMERA);
 
-        boolean needed = false;
-        for (String p : perms) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            neededList.add(Manifest.permission.READ_MEDIA_IMAGES);
+            neededList.add(Manifest.permission.POST_NOTIFICATIONS);
+        } else {
+            neededList.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+
+        List<String> toAsk = new ArrayList<>();
+        for (String p : neededList) {
             if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
-                needed = true;
+                toAsk.add(p);
             }
         }
-        if (needed) {
-            ActivityCompat.requestPermissions(this, perms, PERMISSION_CODE);
+        if (!toAsk.isEmpty()) {
+            ActivityCompat.requestPermissions(this, toAsk.toArray(new String[0]), PERMISSION_CODE);
         }
     }
 

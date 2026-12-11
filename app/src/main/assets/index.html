@@ -127,13 +127,24 @@
   <script>
     const SUPABASE_URL = 'https://ibqdujwkwgqptajgpjll.supabase.co';
     const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlicWR1andrd2dxcHRhamdwamxsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2Nzk3ODMsImV4cCI6MjExMTI1NTc4M30.KmPNvy8aEnL3GyYS03lS0dW7slnRMaddIN0B0N_qw30';
-    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     const CHAT_MEDIA_BUCKET = 'chat-media';
     const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
     const BOT_NUMBER = '8848100980';
 
+    let sb = null;
+    try {
+      if (window.supabase && typeof window.supabase.createClient === 'function') {
+        sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+      }
+    } catch (_) {}
+
     let currentUser = null;
-    try { currentUser = JSON.parse(localStorage.getItem('tb_chat_user')); } catch (_) {}
+    try {
+      const saved = JSON.parse(localStorage.getItem('tb_chat_user') || 'null');
+      if (saved && saved.phone_number) {
+        currentUser = saved;
+      }
+    } catch (_) {}
 
     let activePeer = null;
     let pc = null;
@@ -155,21 +166,17 @@
 
     const rtcCfg = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
-    if (currentUser && currentUser.phone_number) {
-      openContactsScreen();
-    }
-
     function registerBackgroundWatcher(phone) {
       try {
-        if (window.AndroidBridge && window.AndroidBridge.startCallWatcher && phone) {
-          window.AndroidBridge.startCallWatcher(phone);
+        if (window.AndroidBridge && typeof window.AndroidBridge.startCallWatcher === 'function' && phone) {
+          window.AndroidBridge.startCallWatcher(String(phone));
         }
       } catch (_) {}
     }
 
     function startRingtone() {
       try {
-        if (window.AndroidBridge && window.AndroidBridge.startIncomingRingtone) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.startIncomingRingtone === 'function') {
           window.AndroidBridge.startIncomingRingtone();
         }
       } catch (_) {}
@@ -177,20 +184,23 @@
 
     function stopRingtone() {
       try {
-        if (window.AndroidBridge && window.AndroidBridge.stopIncomingRingtone) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.stopIncomingRingtone === 'function') {
           window.AndroidBridge.stopIncomingRingtone();
         }
       } catch (_) {}
     }
 
     function fillPreset(id, key) {
-      document.getElementById('client-id').value = id;
-      document.getElementById('access-key').value = key;
+      const idEl = document.getElementById('client-id');
+      const keyEl = document.getElementById('access-key');
+      if (idEl) idEl.value = id;
+      if (keyEl) keyEl.value = key;
     }
 
     function showScreen(id) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-      document.getElementById(id).classList.add('active');
+      const target = document.getElementById(id);
+      if (target) target.classList.add('active');
     }
 
     function backToContacts() {
@@ -201,8 +211,9 @@
     }
 
     async function activateClient() {
-      const clientId = document.getElementById('client-id').value.trim();
-      const accessKey = document.getElementById('access-key').value.trim();
+      if (!sb) return alert('Supabase client not initialized. Check internet connection.');
+      const clientId = (document.getElementById('client-id')?.value || '').trim();
+      const accessKey = (document.getElementById('access-key')?.value || '').trim();
       if (!clientId || !accessKey) return alert('Enter Client ID and Access Key');
 
       let { data, error } = await sb.from('chat_clients')
@@ -227,12 +238,19 @@
       if (!data) return alert('Invalid Client ID or Access Key');
 
       currentUser = data;
-      localStorage.setItem('tb_chat_user', JSON.stringify(data));
-      openContactsScreen();
+      try { localStorage.setItem('tb_chat_user', JSON.stringify(data)); } catch (_) {}
+      await openContactsScreen();
     }
 
     async function openContactsScreen() {
-      document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;
+      if (!currentUser || !currentUser.phone_number) {
+        showScreen('login-screen');
+        return;
+      }
+      const infoEl = document.getElementById('my-info');
+      if (infoEl) {
+        infoEl.innerText = `${currentUser.display_name || currentUser.client_id || 'User'} (${currentUser.phone_number})`;
+      }
       registerBackgroundWatcher(currentUser.phone_number);
       showScreen('contacts-screen');
       await loadContacts();
@@ -241,7 +259,9 @@
     }
 
     async function addContact() {
-      const phone = document.getElementById('new-phone').value.trim();
+      if (!sb || !currentUser) return;
+      const phoneInput = document.getElementById('new-phone');
+      const phone = (phoneInput?.value || '').trim();
       if (!phone || phone === currentUser.phone_number) return;
 
       const { data: target, error } = await sb.from('chat_clients').select('*').eq('phone_number', phone).maybeSingle();
@@ -253,22 +273,25 @@
         saved_name: target.display_name
       });
 
-      document.getElementById('new-phone').value = '';
+      if (phoneInput) phoneInput.value = '';
       await loadContacts();
     }
 
     async function loadContacts() {
+      if (!sb || !currentUser) return;
       const { data } = await sb.from('chat_contacts').select('*').eq('owner_phone', currentUser.phone_number);
       const list = document.getElementById('contact-list');
+      if (!list) return;
       list.innerHTML = (data || []).map(c => `
-        <div class="contact-item" onclick="openChat('${c.contact_phone}', '${c.saved_name}')">
-          <div><b>${c.saved_name}</b><br><small>${c.contact_phone}</small></div>
+        <div class="contact-item" onclick="openChat('${c.contact_phone}', '${escapeHtml(c.saved_name)}')">
+          <div><b>${escapeHtml(c.saved_name)}</b><br><small>${escapeHtml(c.contact_phone)}</small></div>
           <span>💬</span>
         </div>
       `).join('');
     }
 
     async function openChat(phone, name) {
+      if (!sb || !currentUser) return;
       activePeer = phone;
       renderedMessageSnapshot.clear();
       document.getElementById('chat-with-name').innerText = name;
@@ -524,7 +547,7 @@
     }
 
     async function syncMessagesIncremental(forceScroll = false) {
-      if (!currentUser || !activePeer) return;
+      if (!sb || !currentUser || !activePeer) return;
       const { data } = await sb.from('chat_messages')
         .select('*')
         .or(`and(sender_phone.eq.${currentUser.phone_number},receiver_phone.eq.${activePeer}),and(sender_phone.eq.${activePeer},receiver_phone.eq.${currentUser.phone_number})`)
@@ -578,9 +601,10 @@
     }
 
     async function sendText() {
+      if (!sb || !currentUser || !activePeer) return;
       const input = document.getElementById('msg-text');
       const messageText = input.value.trim();
-      if (!messageText || !activePeer || !currentUser) return;
+      if (!messageText) return;
       input.value = '';
       const tempId = 'tmp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       createOptimisticBubble(tempId, 'text', `<div>${escapeHtml(messageText)}</div>`, 'sent');
@@ -606,6 +630,7 @@
     }
 
     async function sendMediaFile(file, kind, tempId) {
+      if (!sb || !currentUser) throw new Error('Not connected');
       if (!file || file.size > MAX_MEDIA_BYTES) throw new Error('Attachment exceeds the 50 MB bucket limit.');
       const mbStr = formatMB(file.size);
       const peerAtSend = activePeer;
@@ -769,10 +794,10 @@
     }
 
     async function resolveBillingClientId(senderPhone) {
+      if (!sb) return null;
       const cleanPhone = String(senderPhone || '').trim();
       if (!cleanPhone) return null;
 
-      // 1. Check chat_clients for an explicit linked billing client_id
       const { data: chatClient } = await sb
         .from('chat_clients')
         .select('*')
@@ -784,7 +809,6 @@
         if (linkedId) return String(linkedId).trim();
       }
 
-      // 2. Check client_workspaces by phone number or client_id
       const { data: workspaces } = await sb
         .from('client_workspaces')
         .select('*')
@@ -802,7 +826,6 @@
         }
       }
 
-      // 3. Fallback: check if bills already use this phone number as client_id
       const { data: directBills } = await sb
         .from('bills')
         .select('client_id')
@@ -907,7 +930,7 @@
     }
 
     async function processIncomingBotCommands() {
-      if (!currentUser || currentUser.phone_number !== BOT_NUMBER) return;
+      if (!sb || !currentUser || currentUser.phone_number !== BOT_NUMBER) return;
 
       const { data: incoming } = await sb
         .from('chat_messages')
@@ -971,7 +994,7 @@
       };
 
       pc.onicecandidate = async e => {
-        if (!e.candidate || !callId) return;
+        if (!e.candidate || !callId || !sb) return;
         const col = isCaller ? 'caller_candidates' : 'callee_candidates';
         const { data: row } = await sb.from('chat_calls').select(col).eq('id', callId).maybeSingle();
         const arr = Array.isArray(row?.[col]) ? row[col] : [];
@@ -1000,7 +1023,7 @@
     }
 
     async function startAppCall() {
-      if (!activePeer || currentCallId) return;
+      if (!sb || !activePeer || currentCallId) return;
       showCallUI(activePeer, 'Calling...', false);
       try {
         const { data: created, error } = await sb.from('chat_calls').insert({
@@ -1026,7 +1049,7 @@
 
     async function answerAppCall() {
       stopRingtone();
-      if (!incomingCallData) return;
+      if (!sb || !incomingCallData) return;
       const call = incomingCallData;
       incomingCallData = null;
       activePeer = call.caller_phone;
@@ -1064,13 +1087,13 @@
       resetCallUI();
 
       try {
-        if (callIdToEnd) {
+        if (sb && callIdToEnd) {
           await sb.from('chat_calls')
             .update({ status: 'ended' })
             .eq('id', callIdToEnd);
         }
 
-        if (currentUser && currentUser.phone_number) {
+        if (sb && currentUser && currentUser.phone_number) {
           await sb.from('chat_calls')
             .update({ status: 'ended' })
             .eq('caller_phone', currentUser.phone_number)
@@ -1135,6 +1158,7 @@
     }
 
     function subscribeRealtimeFast() {
+      if (!sb || !currentUser || !currentUser.phone_number) return;
       try {
         if (window._tbRealtimeCh) sb.removeChannel(window._tbRealtimeCh);
         window._tbRealtimeCh = sb.channel('tb-instant-' + currentUser.phone_number)
@@ -1154,9 +1178,10 @@
     }
 
     function startFastSync() {
+      if (!sb || !currentUser || !currentUser.phone_number) return;
       if (window._tbPoll) clearInterval(window._tbPoll);
       window._tbPoll = setInterval(async () => {
-        if (!currentUser) return;
+        if (!currentUser || !sb) return;
 
         await processIncomingBotCommands();
 
@@ -1217,9 +1242,17 @@
 
     function logout() {
       stopRingtone();
-      localStorage.removeItem('tb_chat_user');
+      try { localStorage.removeItem('tb_chat_user'); } catch (_) {}
       location.reload();
     }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (currentUser && currentUser.phone_number) {
+        openContactsScreen().catch(() => showScreen('login-screen'));
+      } else {
+        showScreen('login-screen');
+      }
+    });
   </script>
 </body>
 </html>

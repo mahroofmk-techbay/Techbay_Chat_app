@@ -200,25 +200,36 @@
       loadContacts();
     }
 
-    async function activateClient() {
-      const clientId = document.getElementById('client-id').value.trim();
-      const accessKey = document.getElementById('access-key').value.trim();
-      if (!clientId || !accessKey) return alert('Enter Client ID and Access Key');
+  async function activateClient() {
+  const clientId = document.getElementById('client-id').value.trim();
+  const accessKey = document.getElementById('access-key').value.trim();
+  if (!clientId || !accessKey) return alert('Enter Client ID and Access Key');
 
-      const { data, error } = await sb.from('chat_clients')
-        .select('*')
-        .eq('client_id', clientId)
-        .eq('access_key', accessKey)
-        .eq('is_active', true)
-        .maybeSingle();
+  let { data, error } = await sb.from('chat_clients')
+    .select('*')
+    .eq('client_id', clientId)
+    .eq('access_key', accessKey)
+    .eq('is_active', true)
+    .maybeSingle();
 
-      if (error) return alert('DB Error: ' + error.message);
-      if (!data) return alert('Invalid Client ID or Access Key');
+  if (!data && !error) {
+    const fallback = await sb.from('chat_clients')
+      .select('*')
+      .eq('phone_number', clientId)
+      .eq('access_key', accessKey)
+      .eq('is_active', true)
+      .maybeSingle();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
-      currentUser = data;
-      localStorage.setItem('tb_chat_user', JSON.stringify(data));
-      openContactsScreen();
-    }
+  if (error) return alert('DB Error: ' + error.message);
+  if (!data) return alert('Invalid Client ID or Access Key (or inactive account)');
+
+  currentUser = data;
+  localStorage.setItem('tb_chat_user', JSON.stringify(data));
+  openContactsScreen();
+}
 
     async function openContactsScreen() {
       document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;

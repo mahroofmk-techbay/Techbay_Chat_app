@@ -126,7 +126,13 @@
     const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlicWR1andrd2dxcHRhamdwamxsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2Nzk3ODMsImV4cCI6MjExMTI1NTc4M30.KmPNvy8aEnL3GyYS03lS0dW7slnRMaddIN0B0N_qw30';
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-    let currentUser = JSON.parse(localStorage.getItem('tb_chat_user'));
+    let currentUser = null;
+    try {
+      currentUser = JSON.parse(localStorage.getItem('tb_chat_user'));
+    } catch (_) {
+      currentUser = null;
+    }
+
     let activePeer = null;
     let peerConnection = null;
     let localStream = null;
@@ -137,7 +143,9 @@
 
     const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
-    if (currentUser) initApp();
+    if (currentUser && currentUser.phone_number) {
+      initApp();
+    }
 
     function fillPreset(id, key) {
       document.getElementById('client-id').value = id;
@@ -146,57 +154,78 @@
 
     function showScreen(id) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-      document.getElementById(id).classList.add('active');
+      const el = document.getElementById(id);
+      if (el) el.classList.add('active');
     }
 
     function backToContacts() {
       activePeer = null;
       showScreen('contacts-screen');
+      loadContacts();
     }
 
     async function activateClient() {
-      const clientId = document.getElementById('client-id').value.trim();
-      const accessKey = document.getElementById('access-key').value.trim();
+      try {
+        const clientId = document.getElementById('client-id').value.trim();
+        const accessKey = document.getElementById('access-key').value.trim();
 
-      const { data, error } = await sb.from('chat_clients')
-        .select('*')
-        .eq('client_id', clientId)
-        .eq('access_key', accessKey)
-        .eq('is_active', true)
-        .single();
+        if (!clientId || !accessKey) {
+          return alert('Please enter Client ID and Access Key');
+        }
 
-      if (error || !data) {
-        return alert('Verification failed: ' + (error ? error.message : 'No matching client found'));
+        const { data, error } = await sb.from('chat_clients')
+          .select('*')
+          .eq('client_id', clientId)
+          .eq('access_key', accessKey)
+          .eq('is_active', true)
+          .maybeSingle();
+
+        if (error) {
+          return alert('Verification error: ' + error.message);
+        }
+        if (!data) {
+          return alert('Invalid Client ID or Access Key');
+        }
+
+        localStorage.setItem('tb_chat_user', JSON.stringify(data));
+        currentUser = data;
+        await initApp();
+      } catch (e) {
+        alert('App error during verification: ' + (e.message || e));
       }
-
-      localStorage.setItem('tb_chat_user', JSON.stringify(data));
-      currentUser = data;
-      initApp();
     }
 
-    function initApp() {
-      document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;
-      showScreen('contacts-screen');
-      loadContacts();
-      markIncomingAsDelivered();
-      subscribeRealtime();
+    async function initApp() {
+      try {
+        document.getElementById('my-info').innerText = `${currentUser.display_name} (${currentUser.phone_number})`;
+        showScreen('contacts-screen');
+        await loadContacts();
+        markIncomingAsDelivered();
+        subscribeRealtime();
+      } catch (e) {
+        alert('Error opening app: ' + (e.message || e));
+      }
     }
 
     async function markIncomingAsDelivered() {
-      if (!currentUser) return;
-      await sb.from('chat_messages')
-        .update({ status: 'delivered' })
-        .eq('receiver_phone', currentUser.phone_number)
-        .eq('status', 'sent');
+      try {
+        if (!currentUser) return;
+        await sb.from('chat_messages')
+          .update({ status: 'delivered' })
+          .eq('receiver_phone', currentUser.phone_number)
+          .eq('status', 'sent');
+      } catch (_) {}
     }
 
     async function markChatAsRead(peerPhone) {
-      if (!currentUser || !peerPhone) return;
-      await sb.from('chat_messages')
-        .update({ status: 'read' })
-        .eq('sender_phone', peerPhone)
-        .eq('receiver_phone', currentUser.phone_number)
-        .neq('status', 'read');
+      try {
+        if (!currentUser || !peerPhone) return;
+        await sb.from('chat_messages')
+          .update({ status: 'read' })
+          .eq('sender_phone', peerPhone)
+          .eq('receiver_phone', currentUser.phone_number)
+          .neq('status', 'read');
+      } catch (_) {}
     }
 
     function tickHtml(status) {
@@ -209,7 +238,7 @@
       const phone = document.getElementById('new-phone').value.trim();
       if (!phone || phone === currentUser.phone_number) return;
 
-      const { data: target } = await sb.from('chat_clients').select('*').eq('phone_number', phone).single();
+      const { data: target } = await sb.from('chat_clients').select('*').eq('phone_number', phone).maybeSingle();
       if (!target) return alert('Phone number not found in chat_clients.');
 
       await sb.from('chat_contacts').upsert({
@@ -218,7 +247,7 @@
         saved_name: target.display_name
       });
       document.getElementById('new-phone').value = '';
-      loadContacts();
+      await loadContacts();
     }
 
     async function loadContacts() {
@@ -228,8 +257,8 @@
 
       const list = document.getElementById('contact-list');
       list.innerHTML = (data || []).map(c => `
-        <div class="contact-item" onclick="openChat('${c.contact_phone}', '${c.saved_name}')">
-          <div><b>${c.saved_name}</b><br><small>${c.contact_phone}</small></div>
+        <div class="contact-item" onclick="openChat('${c.contact_phone}', '${escapeHtml(c.saved_name || c.contact_phone)}')">
+          <div><b>${escapeHtml(c.saved_name || c.contact_phone)}</b><br><small>${escapeHtml(c.contact_phone)}</small></div>
           <span>💬</span>
         </div>
       `).join('');
@@ -273,9 +302,9 @@
       } else if (m.msg_type === 'invoice' && m.invoice_data) {
         bodyHtml = `
           <div class="invoice-card">
-            <b>INVOICE #${m.invoice_data.bill_no}</b><br>
-            <span>Total: ₹${m.invoice_data.total}</span><br>
-            <small>${m.invoice_data.note || ''}</small>
+            <b>INVOICE #${escapeHtml(String(m.invoice_data.bill_no || ''))}</b><br>
+            <span>Total: ₹${escapeHtml(String(m.invoice_data.total || ''))}</span><br>
+            <small>${escapeHtml(String(m.invoice_data.note || ''))}</small>
           </div>`;
       } else {
         bodyHtml = `<div>${escapeHtml(m.content || '')}</div>`;
@@ -290,7 +319,7 @@
     }
 
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, c => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[c]));
+      return String(str).replace(/[&<>"']/g, c => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[c]));
     }
 
     function insertEmoji(emoji) {
@@ -305,7 +334,7 @@
       if (!text || !activePeer) return;
       input.value = '';
 
-      const { data } = await sb.from('chat_messages').insert({
+      const { data, error } = await sb.from('chat_messages').insert({
         sender_phone: currentUser.phone_number,
         receiver_phone: activePeer,
         msg_type: 'text',
@@ -313,6 +342,7 @@
         status: 'sent'
       }).select().single();
 
+      if (error) return alert('Send failed: ' + error.message);
       if (data) renderMessage(data);
     }
 
@@ -324,7 +354,7 @@
       if (!total) return;
       const note = prompt('Optional note / items:') || '';
 
-      const { data } = await sb.from('chat_messages').insert({
+      const { data, error } = await sb.from('chat_messages').insert({
         sender_phone: currentUser.phone_number,
         receiver_phone: activePeer,
         msg_type: 'invoice',
@@ -333,10 +363,11 @@
         status: 'sent'
       }).select().single();
 
+      if (error) return alert('Invoice send failed: ' + error.message);
       if (data) renderMessage(data);
     }
 
-    function compressImageToDataUrl(file, maxWidth = 900, quality = 0.72) {
+    function compressImageToDataUrl(file, maxWidth = 800, quality = 0.65) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = e => {
@@ -344,8 +375,8 @@
           img.onload = () => {
             const scale = Math.min(1, maxWidth / img.width);
             const canvas = document.createElement('canvas');
-            canvas.width = Math.round(img.width * scale);
-            canvas.height = Math.round(img.height * scale);
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             resolve(canvas.toDataURL('image/jpeg', quality));
@@ -368,7 +399,9 @@
 
       try {
         const compressedDataUrl = await compressImageToDataUrl(file);
-        const blob = await (await fetch(compressedDataUrl)).blob();
+        const res = await fetch(compressedDataUrl);
+        const blob = await res.blob();
+
         const { error: uploadErr } = await sb.storage
           .from('chat-media')
           .upload(safeName, blob, { contentType: 'image/jpeg', upsert: true });
@@ -380,7 +413,7 @@
           imageUrl = compressedDataUrl;
         }
       } catch (err) {
-        alert('Image preparation failed: ' + err.message);
+        alert('Image preparation failed: ' + (err.message || err));
         input.value = '';
         return;
       }
@@ -399,7 +432,6 @@
       if (msgRow) renderMessage(msgRow);
     }
 
-    // --- IN-APP VOICE CALL (WebRTC + Supabase Signaling) ---
     async function initPeerConnection(isCaller, callId) {
       appliedRemoteCandidates.clear();
       localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -416,7 +448,7 @@
       peerConnection.onicecandidate = async event => {
         if (!event.candidate || !callId) return;
         const col = isCaller ? 'caller_candidates' : 'callee_candidates';
-        const { data: cur } = await sb.from('chat_calls').select(col).eq('id', callId).single();
+        const { data: cur } = await sb.from('chat_calls').select(col).eq('id', callId).maybeSingle();
         const list = Array.isArray(cur?.[col]) ? cur[col] : [];
         list.push(event.candidate.toJSON());
         await sb.from('chat_calls').update({ [col]: list }).eq('id', callId);
@@ -458,7 +490,7 @@
 
         await sb.from('chat_calls').update({ offer: offer }).eq('id', activeCallId);
       } catch (err) {
-        alert('Call failed: ' + err.message);
+        alert('Call failed: ' + (err.message || err));
         cleanupCallState();
       }
     }
@@ -489,7 +521,7 @@
         await sb.from('chat_calls').update({ status: 'accepted', answer: answer }).eq('id', call.id);
         document.getElementById('call-state-text').innerText = 'Connected';
       } catch (err) {
-        alert('Could not connect call: ' + err.message);
+        alert('Could not connect call: ' + (err.message || err));
         await rejectOrEndCall();
       }
     }
@@ -527,60 +559,65 @@
     }
 
     function subscribeRealtime() {
-      sb.channel('tb-chat-v2')
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages' }, async payload => {
-          const m = payload.new;
-          if (m.receiver_phone === currentUser.phone_number) {
-            if (activePeer === m.sender_phone && document.getElementById('chat-screen').classList.contains('active')) {
-              await sb.from('chat_messages').update({ status: 'read' }).eq('id', m.id);
-              m.status = 'read';
-            } else {
-              await sb.from('chat_messages').update({ status: 'delivered' }).eq('id', m.id);
-              m.status = 'delivered';
+      try {
+        sb.channel('tb-chat-v3')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages' }, async payload => {
+            const m = payload.new;
+            if (!m || !currentUser) return;
+
+            if (m.receiver_phone === currentUser.phone_number) {
+              if (activePeer === m.sender_phone && document.getElementById('chat-screen').classList.contains('active')) {
+                await sb.from('chat_messages').update({ status: 'read' }).eq('id', m.id);
+                m.status = 'read';
+              } else {
+                await sb.from('chat_messages').update({ status: 'delivered' }).eq('id', m.id);
+                m.status = 'delivered';
+              }
             }
-          }
 
-          if (activePeer && (
-            (m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
-            (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)
-          )) {
-            renderMessage(m);
-          }
-        })
-        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_messages' }, payload => {
-          const m = payload.new;
-          if (activePeer && (
-            (m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
-            (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)
-          )) {
-            renderMessage(m);
-          }
-        })
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_calls' }, payload => {
-          const call = payload.new;
-          if (call.receiver_phone === currentUser.phone_number && call.status === 'ringing' && !activeCallId) {
-            showIncomingCallUI(call);
-          }
-        })
-        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_calls' }, async payload => {
-          const call = payload.new;
-          if (call.id !== activeCallId) return;
+            if (activePeer && (
+              (m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
+              (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)
+            )) {
+              renderMessage(m);
+            }
+          })
+          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_messages' }, payload => {
+            const m = payload.new;
+            if (!m || !activePeer || !currentUser) return;
+            if (
+              (m.sender_phone === activePeer && m.receiver_phone === currentUser.phone_number) ||
+              (m.sender_phone === currentUser.phone_number && m.receiver_phone === activePeer)
+            ) {
+              renderMessage(m);
+            }
+          })
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_calls' }, payload => {
+            const call = payload.new;
+            if (call && currentUser && call.receiver_phone === currentUser.phone_number && call.status === 'ringing' && !activeCallId) {
+              showIncomingCallUI(call);
+            }
+          })
+          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_calls' }, async payload => {
+            const call = payload.new;
+            if (!call || call.id !== activeCallId) return;
 
-          if (call.status === 'accepted' && call.answer && peerConnection && !peerConnection.currentRemoteDescription) {
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(call.answer));
-            document.getElementById('call-state-text').innerText = 'Connected';
-          }
+            if (call.status === 'accepted' && call.answer && peerConnection && !peerConnection.currentRemoteDescription) {
+              await peerConnection.setRemoteDescription(new RTCSessionDescription(call.answer));
+              document.getElementById('call-state-text').innerText = 'Connected';
+            }
 
-          if (peerConnection && peerConnection.remoteDescription) {
-            await flushRemoteCandidates(call.callee_candidates, 'callee');
-            await flushRemoteCandidates(call.caller_candidates, 'caller');
-          }
+            if (peerConnection && peerConnection.remoteDescription) {
+              await flushRemoteCandidates(call.callee_candidates, 'callee');
+              await flushRemoteCandidates(call.caller_candidates, 'caller');
+            }
 
-          if (call.status === 'ended') {
-            cleanupCallState();
-          }
-        })
-        .subscribe();
+            if (call.status === 'ended') {
+              cleanupCallState();
+            }
+          })
+          .subscribe();
+      } catch (_) {}
     }
 
     function logout() {

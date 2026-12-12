@@ -363,12 +363,14 @@
     }
 
     function escapeHtml(value) {
+      // The entities are written with \u0026 (the & character) so that no editor, chat tool or
+      // copy/paste step can turn them back into plain characters and break the script.
       return String(value ?? '').replace(/[&<>"']/g, ch => ({
-        '&': '&',
-        '<': '<',
-        '>': '>',
-        '"': '"',
-        "'": '''
+        '&': '\u0026amp;',
+        '<': '\u0026lt;',
+        '>': '\u0026gt;',
+        '"': '\u0026quot;',
+        "'": '\u0026#39;'
       }[ch]));
     }
 

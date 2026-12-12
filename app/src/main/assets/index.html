@@ -741,8 +741,10 @@
     // TECHBAY BILLING REPORT COMMANDS FOR 8848100980 (PHONE-LINKED)
     // =====================================================================
 
-    function getIstDatePrefix(period) {
-      const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    // nowMs = time of the customer's message, stamped by the SERVER. The bot device's own clock is only a fallback.
+    function getIstDatePrefix(period, nowMs) {
+      const baseMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const istNow = new Date(baseMs + 5.5 * 60 * 60 * 1000);
       const y = istNow.getUTCFullYear();
       const m = String(istNow.getUTCMonth() + 1).padStart(2, '0');
       const d = String(istNow.getUTCDate()).padStart(2, '0');
@@ -751,9 +753,10 @@
       return `${y}-01-01`;
     }
 
-    function getPeriodStartIso(period) {
+    function getPeriodStartIso(period, nowMs) {
       const istOffsetMs = 5.5 * 60 * 60 * 1000;
-      const nowIst = new Date(Date.now() + istOffsetMs);
+      const baseMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const nowIst = new Date(baseMs + istOffsetMs);
       const year = nowIst.getUTCFullYear();
       const month = period === 'year' ? 0 : nowIst.getUTCMonth();
       const day = period === 'today' ? nowIst.getUTCDate() : 1;
@@ -924,14 +927,14 @@
       return [];
     }
 
-    async function fetchClientBillsByPhone(senderPhone, period) {
+    async function fetchClientBillsByPhone(senderPhone, period, nowMs) {
       const billingClientId = await resolveBillingClientId(senderPhone);
       if (!billingClientId) {
-        return { found: false, billingClientId: null, bills: [], fetchedCount: 0, newestCreated: '' };
+        return { found: false, billingClientId: null, bills: [], fetchedCount: 0, newestCreated: '', nowMs };
       }
 
-      const startIso = getPeriodStartIso(period);
-      const dateCutoff = getIstDatePrefix(period);
+      const startIso = getPeriodStartIso(period, nowMs);
+      const dateCutoff = getIstDatePrefix(period, nowMs);
 
       const data = await queryBillsForClient(billingClientId);
 
@@ -963,20 +966,21 @@
         billingClientId,
         bills: filtered,
         fetchedCount: (data || []).length,
-        newestCreated: data && data.length ? String(data[0].created_at || '') : ''
+        newestCreated: data && data.length ? String(data[0].created_at || '') : '',
+        nowMs
       };
     }
 
     // Explains an empty report, so a wrong Client ID or a missing sync is visible straight away.
     function describeEmptyResult(res) {
-      const botDate = `\nDate the bot is using (IST): ${getIstDatePrefix('today')}  (if this is wrong, fix the date/time on the bot's device)`;
+      const botDate = `\nDate used for this report (IST): ${getIstDatePrefix('today', res.nowMs)}`;
       if (!res.fetchedCount) {
         return `⚠️ The cloud has NO bills for Client ID "${res.billingClientId}".\nCheck that the billing app is signed in with this same Client ID and shows "Synced Bill" after each sale.${botDate}`;
       }
       return `⚠️ ${res.fetchedCount} bills exist for this Client ID, but none in this period.\nNewest bill in the cloud: ${res.newestCreated || 'unknown date'}${botDate}`;
     }
 
-    async function buildPosCommandReply(senderPhone, rawMsg) {
+    async function buildPosCommandReply(senderPhone, rawMsg, nowMs) {
       const cmd = String(rawMsg || '').trim().toLowerCase().replace(/\s+/g, ' ');
       const isReportCmd = [
         'today', 'month', 'year',
@@ -988,7 +992,7 @@
 
       if (cmd === 'today' || cmd === 'month' || cmd === 'year') {
         const heading = cmd === 'today' ? 'TODAY SALE' : cmd === 'month' ? 'MONTH SALE' : 'YEAR SALE';
-        const res = await fetchClientBillsByPhone(senderPhone, cmd);
+        const res = await fetchClientBillsByPhone(senderPhone, cmd, nowMs);
         if (!res.found) {
           return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
         }
@@ -1009,7 +1013,7 @@
       if (cmd === 'customer today' || cmd === 'customer month') {
         const isToday = cmd === 'customer today';
         const heading = isToday ? 'CUSTOMER TODAY' : 'CUSTOMER MONTH';
-        const res = await fetchClientBillsByPhone(senderPhone, isToday ? 'today' : 'month');
+        const res = await fetchClientBillsByPhone(senderPhone, isToday ? 'today' : 'month', nowMs);
         if (!res.found) {
           return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
         }
@@ -1032,7 +1036,7 @@
       if (cmd === 'product today' || cmd === 'product month') {
         const isToday = cmd === 'product today';
         const heading = isToday ? 'PRODUCT TODAY' : 'PRODUCT MONTH';
-        const res = await fetchClientBillsByPhone(senderPhone, isToday ? 'today' : 'month');
+        const res = await fetchClientBillsByPhone(senderPhone, isToday ? 'today' : 'month', nowMs);
         if (!res.found) {
           return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
         }
@@ -1078,7 +1082,9 @@
         if (repliesAfter && repliesAfter.length > 0) continue;
 
         try {
-          const replyText = await buildPosCommandReply(msg.sender_phone, msg.content);
+          // Use the message's server timestamp as "now": it stays right even when this device's clock is wrong.
+          const serverNowMs = Date.parse(msg.created_at);
+          const replyText = await buildPosCommandReply(msg.sender_phone, msg.content, serverNowMs);
           if (replyText) {
             await sb.from('chat_messages').insert({
               sender_phone: BOT_NUMBER,

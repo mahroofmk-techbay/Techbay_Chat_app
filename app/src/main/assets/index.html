@@ -790,26 +790,70 @@
 
     function extractProductQtyFromBills(bills) {
       const qtyMap = new Map();
-      const lineRegex = /^\s*[-•*]?\s*(.+?)\s*(?:[x×*]\s*|[-–:]\s*|\(\s*)(\d+(?:\.\d+)?)\s*(?:pcs?|nos?|kg|g|ml|l|box|pack|qty)?\s*\)?\s*(?:@|=|₹|rs)?/i;
+      const add = (name, qty, unit) => {
+        const cleanName = String(name || '').trim();
+        const n = Number(qty);
+        if (!cleanName || isNaN(n) || n <= 0) return;
+        const cleanUnit = String(unit || '').trim();
+        const key = cleanName + '||' + cleanUnit;
+        qtyMap.set(key, (qtyMap.get(key) || 0) + n);
+      };
+      const legacyRegex = /^\s*[-•*]?\s*(.+?)\s*(?:[x×*]\s*|[-–:]\s*|\(\s*)(\d+(?:\.\d+)?)\s*(?:pcs?|nos?|kg|g|ml|l|box|pack|qty)?\s*\)?\s*(?:@|=|₹|rs)?/i;
+      const skipNames = /^(total|subtotal|sub total|discount|tax|gst|cash|upi|card|credit|paid|balance|due|bill\s*no|date|phone|customer|qty|rate)$/i;
 
       for (const b of (bills || [])) {
         const text = String(b.bill_text || '');
         if (!text.trim()) continue;
         const lines = text.split(/\r?\n/);
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
+
+        // 1) The POS adds one line "ITEMS_META:[{name, qty, unitScale, ...}]" to every bill: most exact source.
+        let found = false;
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line.startsWith('ITEMS_META:')) continue;
+          try {
+            const arr = JSON.parse(line.slice('ITEMS_META:'.length));
+            if (Array.isArray(arr)) {
+              for (const it of arr) {
+                add(it && it.name, it && it.qty, it && it.unitScale);
+                found = true;
+              }
+            }
+          } catch (_) {}
+        }
+        if (found) continue;
+
+        // 2) Receipt layout:  "Product: Pen"  then  "Qty: 2 pcs x Rate: INR 10.00 = Total: INR 20.00"
+        let currentName = '';
+        for (const raw of lines) {
+          const line = raw.trim();
+          const pm = line.match(/^Product:\s*(.+)$/i);
+          if (pm) { currentName = pm[1].trim(); continue; }
+          const qm = line.match(/^Qty:\s*(\d+(?:\.\d+)?)\s*([A-Za-z]*)/i);
+          if (qm && currentName) {
+            add(currentName, qm[1], qm[2]);
+            found = true;
+            currentName = '';
+          }
+        }
+        if (found) continue;
+
+        // 3) Old free-text format such as "Pen x 2"
+        for (const raw of lines) {
+          const line = raw.trim();
           if (!line) continue;
-          const m = line.match(lineRegex);
+          const m = line.match(legacyRegex);
           if (m) {
             const name = m[1].replace(/^[\d.)\s-]+/, '').trim();
-            const qty = Number(m[2]);
-            if (name && !isNaN(qty) && qty > 0 && !/^(total|subtotal|sub total|discount|tax|gst|cash|upi|card|credit|paid|balance|due|bill\s*no|date|phone|customer)$/i.test(name)) {
-              qtyMap.set(name, (qtyMap.get(name) || 0) + qty);
-            }
+            if (name && !skipNames.test(name)) add(name, m[2], '');
           }
         }
       }
-      return Array.from(qtyMap.entries());
+
+      return Array.from(qtyMap.entries()).map(([key, qty]) => {
+        const [name, unit] = key.split('||');
+        return [name, Number(qty.toFixed(3)) + (unit ? ' ' + unit : '')];
+      });
     }
 
     async function resolveBillingClientId(senderPhone) {
@@ -858,28 +902,43 @@
       return null;
     }
 
-    async function fetchClientBillsByPhone(senderPhone, period) {
-      const billingClientId = await resolveBillingClientId(senderPhone);
-      if (!billingClientId) {
-        return { found: false, billingClientId: null, bills: [] };
-      }
-
-      const startIso = getPeriodStartIso(period);
-      const dateCutoff = getIstDatePrefix(period);
-
-      const { data, error } = await sb
+    async function queryBillsForClient(billingClientId) {
+      const first = await sb
         .from('bills')
         .select('*')
         .eq('client_id', billingClientId)
         .order('created_at', { ascending: false })
         .limit(500);
+      if (first.error) throw new Error(first.error.message);
+      if (first.data && first.data.length) return first.data;
 
-      if (error) throw new Error(error.message);
+      // Nothing found: the same Client ID may be stored with other capital letters (case-insensitive retry)
+      const pattern = String(billingClientId).replace(/[\\%_]/g, ch => '\\' + ch);
+      const second = await sb
+        .from('bills')
+        .select('*')
+        .ilike('client_id', pattern)
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (!second.error && second.data && second.data.length) return second.data;
+      return [];
+    }
+
+    async function fetchClientBillsByPhone(senderPhone, period) {
+      const billingClientId = await resolveBillingClientId(senderPhone);
+      if (!billingClientId) {
+        return { found: false, billingClientId: null, bills: [], fetchedCount: 0, newestCreated: '' };
+      }
+
+      const startIso = getPeriodStartIso(period);
+      const dateCutoff = getIstDatePrefix(period);
+
+      const data = await queryBillsForClient(billingClientId);
 
       const startMs = new Date(startIso).getTime();
       const filtered = (data || []).filter(b => {
         const status = String(b.status || 'COMPLETED').trim().toUpperCase();
-        if (status === 'DRAFT' || status === 'CANCELLED' || status === 'VOID') {
+        if (status === 'DRAFT' || status === 'DISCARDED' || status === 'CANCELLED' || status === 'VOID') {
           return false;
         }
 
@@ -899,7 +958,22 @@
         return !Number.isNaN(ms) && ms >= startMs;
       });
 
-      return { found: true, billingClientId, bills: filtered };
+      return {
+        found: true,
+        billingClientId,
+        bills: filtered,
+        fetchedCount: (data || []).length,
+        newestCreated: data && data.length ? String(data[0].created_at || '') : ''
+      };
+    }
+
+    // Explains an empty report, so a wrong Client ID or a missing sync is visible straight away.
+    function describeEmptyResult(res) {
+      const botDate = `\nDate the bot is using (IST): ${getIstDatePrefix('today')}  (if this is wrong, fix the date/time on the bot's device)`;
+      if (!res.fetchedCount) {
+        return `⚠️ The cloud has NO bills for Client ID "${res.billingClientId}".\nCheck that the billing app is signed in with this same Client ID and shows "Synced Bill" after each sale.${botDate}`;
+      }
+      return `⚠️ ${res.fetchedCount} bills exist for this Client ID, but none in this period.\nNewest bill in the cloud: ${res.newestCreated || 'unknown date'}${botDate}`;
     }
 
     async function buildPosCommandReply(senderPhone, rawMsg) {
@@ -919,14 +993,17 @@
           return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
         }
         const s = summarizeBills(res.bills);
-        return [
+        const saleLines = [
           `📊 ${heading} (${res.billingClientId})`,
+          `Bills: ${res.bills.length}`,
           `Total Sale: ₹${s.total.toFixed(2)}`,
           `Cash: ₹${s.cash.toFixed(2)}`,
           `Credit: ₹${s.credit.toFixed(2)}`,
           `Card: ₹${s.card.toFixed(2)}`,
           `UPI: ₹${s.upi.toFixed(2)}`
-        ].join('\n');
+        ];
+        if (!res.bills.length) saleLines.push(describeEmptyResult(res));
+        return saleLines.join('\n');
       }
 
       if (cmd === 'customer today' || cmd === 'customer month') {
@@ -936,7 +1013,7 @@
         if (!res.found) {
           return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
         }
-        if (!res.bills.length) return `👤 ${heading} (${res.billingClientId})\nNo bills found.`;
+        if (!res.bills.length) return `👤 ${heading} (${res.billingClientId})\nNo bills found.\n${describeEmptyResult(res)}`;
 
         const custMap = new Map();
         for (const b of res.bills) {
@@ -961,7 +1038,8 @@
         }
         const products = extractProductQtyFromBills(res.bills);
         if (!products.length) {
-          return `📦 ${heading} (${res.billingClientId})\nNo item quantities found in bill text.`;
+          return `📦 ${heading} (${res.billingClientId})\n` +
+            (res.bills.length ? 'No item quantities found in bill text.' : describeEmptyResult(res));
         }
 
         const lines = [`📦 ${heading} (${res.billingClientId})`];

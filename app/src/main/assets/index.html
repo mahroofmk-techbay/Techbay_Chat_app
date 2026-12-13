@@ -13,8 +13,10 @@
       --text: #0f172a;
       --muted: #64748b;
       --primary: #1d4ed8;
+      --green: #15803d;
+      --danger: #b91c1c;
       --me-bg: #dbeafe;
-      --bot-bg: #f8fafc;
+      --peer-bg: #f8fafc;
     }
     * { box-sizing: border-box; }
     body {
@@ -34,7 +36,7 @@
     }
     .login-card {
       width: 100%;
-      max-width: 380px;
+      max-width: 390px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -63,28 +65,113 @@
       cursor: pointer;
     }
 
-    /* Chat */
+    /* Topbar */
     .topbar {
       background: var(--primary);
       color: #fff;
-      padding: 12px 16px;
+      padding: 10px 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
-    .topbar-title { font-weight: 700; font-size: 16px; }
-    .topbar-sub { font-size: 12px; opacity: 0.9; }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .topbar-title { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-sub { font-size: 11.5px; opacity: 0.9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
     .top-btn {
       background: rgba(255, 255, 255, 0.18);
       color: #fff;
       border: 1px solid rgba(255, 255, 255, 0.35);
       border-radius: 6px;
-      padding: 6px 10px;
+      padding: 6px 9px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
+
+    /* Contacts Screen */
+    .add-contact-box {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .add-contact-box input {
+      flex: 1;
+      min-width: 130px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 13.5px;
+    }
+    .add-contact-box button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 9px 14px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .contacts-list {
+      flex: 1;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .contact-item {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+    }
+    .contact-item:hover { background: #f8fafc; }
+    .contact-name { font-weight: 700; font-size: 14.5px; }
+    .contact-phone { font-size: 12px; color: var(--muted); }
+    .bot-tag {
+      background: #dcfce7;
+      color: #166534;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    /* Call / Voice Banner */
+    .call-banner {
+      display: none;
+      background: #0f172a;
+      color: #fff;
+      padding: 9px 14px;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+    }
+    .call-banner.active { display: flex; }
+    .call-controls { display: flex; gap: 6px; }
+    .call-btn {
+      border: none;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+    }
+    .call-btn.mute { background: #334155; }
+    .call-btn.hangup { background: var(--danger); }
+
+    /* Messages */
     .messages {
       flex: 1;
       overflow-y: auto;
@@ -92,7 +179,7 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
-      padding-bottom: 84px;
+      padding-bottom: 92px;
     }
     .msg-row { display: flex; flex-direction: column; max-width: 86%; }
     .msg-row.me { align-self: flex-end; }
@@ -101,14 +188,33 @@
       padding: 10px 12px;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: var(--bot-bg);
+      background: var(--peer-bg);
       white-space: pre-wrap;
       font-size: 14px;
       line-height: 1.4;
+      word-break: break-word;
     }
     .msg-row.me .bubble {
       background: var(--me-bg);
       border-color: #93c5fd;
+    }
+    .msg-img {
+      max-width: 220px;
+      max-height: 220px;
+      border-radius: 8px;
+      display: block;
+      margin-top: 6px;
+    }
+    .file-link {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 6px 10px;
+      background: #e2e8f0;
+      color: #0f172a;
+      border-radius: 6px;
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 600;
     }
     .meta {
       font-size: 11px;
@@ -116,6 +222,8 @@
       margin-top: 3px;
       padding: 0 4px;
     }
+
+    /* Tappable Bot Report Chips */
     .bot-quick-chips {
       display: flex;
       flex-wrap: wrap;
@@ -136,6 +244,8 @@
       background: var(--primary);
       color: #fff;
     }
+
+    /* Composer */
     .composer {
       position: fixed;
       bottom: 0;
@@ -145,28 +255,49 @@
       border-top: 1px solid var(--border);
       padding: 8px 10px;
       display: flex;
-      gap: 8px;
+      gap: 6px;
+      align-items: center;
     }
-    .composer input {
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: #f1f5f9;
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .icon-btn.recording {
+      background: #fee2e2;
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    .composer input[type="text"] {
       flex: 1;
-      padding: 10px 12px;
+      min-width: 0;
+      padding: 9px 12px;
       border: 1px solid var(--border);
       border-radius: 20px;
       font-size: 14px;
     }
-    .composer button {
+    .send-btn {
       background: var(--primary);
       color: #fff;
       border: none;
       border-radius: 20px;
-      padding: 0 16px;
+      padding: 0 15px;
+      height: 38px;
       font-weight: 700;
       cursor: pointer;
+      flex-shrink: 0;
     }
   </style>
 </head>
 <body>
-  <!-- Activation / Login -->
+  <!-- 1. Login Screen -->
   <div id="login-screen" class="screen active">
     <div class="login-card">
       <h2>Techbay Chat Activation</h2>
@@ -182,21 +313,62 @@
     </div>
   </div>
 
-  <!-- Chat Screen with Bot 8848100980 -->
-  <div id="chat-screen" class="screen">
+  <!-- 2. Contacts Screen -->
+  <div id="contacts-screen" class="screen">
     <div class="topbar">
       <div>
-        <div class="topbar-title">Techbay Bot (8848100980)</div>
-        <div class="topbar-sub" id="userSubLabel">Connected</div>
+        <div class="topbar-title">Techbay Chat</div>
+        <div class="topbar-sub" id="contactsUserSub">Not logged in</div>
       </div>
-      <button type="button" class="top-btn" id="btnLogout">Logout</button>
+      <div class="topbar-actions">
+        <button type="button" class="top-btn" id="btnOpenBotDirect">Bot 8848100980</button>
+        <button type="button" class="top-btn" id="btnLogout">Logout</button>
+      </div>
+    </div>
+
+    <!-- Add Number / Contact Box -->
+    <form id="addContactForm" class="add-contact-box">
+      <input type="text" id="newContactName" placeholder="Contact name (optional)" />
+      <input type="tel" id="newContactPhone" placeholder="Phone number (e.g. 9876543210)" required />
+      <button type="submit">+ Add Number</button>
+    </form>
+
+    <div id="contactsList" class="contacts-list"></div>
+  </div>
+
+  <!-- 3. Chat Room Screen -->
+  <div id="chat-screen" class="screen">
+    <div class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="top-btn" id="btnBackContacts">← Back</button>
+        <div style="min-width:0;">
+          <div class="topbar-title" id="peerTitle">Chat</div>
+          <div class="topbar-sub" id="peerSub"></div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="top-btn" id="btnVoiceCall" title="Voice Call">📞 Call</button>
+      </div>
+    </div>
+
+    <!-- Active Voice Call Bar -->
+    <div id="callBanner" class="call-banner">
+      <span id="callStatusText">Voice call connected...</span>
+      <div class="call-controls">
+        <button type="button" class="call-btn mute" id="btnMuteCall">Mute</button>
+        <button type="button" class="call-btn hangup" id="btnHangupCall">End</button>
+      </div>
     </div>
 
     <div id="messagesList" class="messages"></div>
 
+    <!-- Composer with File, Voice Note & Text -->
     <form id="composerForm" class="composer">
-      <input type="text" id="msgInput" placeholder="Type Hi or message..." autocomplete="off" />
-      <button type="submit">Send</button>
+      <input type="file" id="fileInput" style="display:none;" />
+      <button type="button" class="icon-btn" id="btnAttachFile" title="Attach file or photo">📎</button>
+      <button type="button" class="icon-btn" id="btnVoiceNote" title="Record / Send voice note">🎤</button>
+      <input type="text" id="msgInput" placeholder="Type a message or Hi..." autocomplete="off" />
+      <button type="submit" class="send-btn">Send</button>
     </form>
   </div>
 
@@ -205,6 +377,7 @@
     const SUPABASE_KEY =
       "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlicWR1andrd2dxcHRhamdwamxsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2Nzk3ODMsImV4cCI6MjExMTI1NTc4M30.KmPNvy8aEnL3GyYS03lS0dW7slnRMaddIN0B0N_qw30";
     const BOT_PHONE = "8848100980";
+    const STORAGE_BUCKET = "chat-files";
 
     const BOT_REPORT_CHIPS = [
       { label: "Today", command: "today" },
@@ -215,7 +388,14 @@
 
     let sb = null;
     let currentUser = null;
+    let activePeer = { phone: BOT_PHONE, name: "Techbay Bot" };
+    let customContacts = [];
     let pollTimer = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let isRecordingVoice = false;
+    let callMuted = false;
+    let localStream = null;
     const renderedIds = new Set();
 
     function initSupabaseSync() {
@@ -266,27 +446,104 @@
       return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     }
 
-    async function insertChatMessage(contentText) {
+    function loadSavedContacts() {
+      try {
+        const raw = localStorage.getItem("tb_chat_contacts");
+        customContacts = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(customContacts)) customContacts = [];
+      } catch (_) {
+        customContacts = [];
+      }
+    }
+
+    function saveContacts() {
+      try {
+        localStorage.setItem("tb_chat_contacts", JSON.stringify(customContacts));
+      } catch (_) {}
+    }
+
+    async function renderContactsList() {
+      const list = document.getElementById("contactsList");
+      list.innerHTML = "";
+
+      const entries = [
+        { phone: BOT_PHONE, name: "Techbay Bot (Reports)", isBot: true },
+        ...customContacts.filter((c) => c.phone !== BOT_PHONE)
+      ];
+
       const client = await ensureSupabaseReady();
-      if (!client || !currentUser?.phone_number) return;
+      if (client) {
+        try {
+          const { data: clients } = await client
+            .from("chat_clients")
+            .select("phone_number, display_name, client_id")
+            .eq("is_active", true);
 
-      const cleanContent = String(contentText || "").trim();
-      if (!cleanContent) return;
+          for (const row of clients || []) {
+            const p = String(row.phone_number || "").trim();
+            if (!p || p === currentUser?.phone_number || p === BOT_PHONE) continue;
+            if (!entries.some((e) => e.phone === p)) {
+              entries.push({
+                phone: p,
+                name: row.display_name || row.client_id || p,
+                isBot: false
+              });
+            }
+          }
+        } catch (_) {}
+      }
 
-      const { data, error } = await client
+      for (const item of entries) {
+        const div = document.createElement("div");
+        div.className = "contact-item";
+        div.innerHTML = `
+          <div>
+            <div class="contact-name">${item.name}</div>
+            <div class="contact-phone">${item.phone}</div>
+          </div>
+          ${item.isBot ? `<span class="bot-tag">BOT</span>` : `<span class="contact-phone">Chat →</span>`}
+        `;
+        div.addEventListener("click", () => openChatWith(item.phone, item.name));
+        list.appendChild(div);
+      }
+    }
+
+    async function sendMessagePayload({ content, msgType = "text", fileUrl = "", fileName = "" }) {
+      const client = await ensureSupabaseReady();
+      if (!client || !currentUser?.phone_number || !activePeer?.phone) return;
+
+      const rowToInsert = {
+        sender_phone: String(currentUser.phone_number).trim(),
+        receiver_phone: String(activePeer.phone).trim(),
+        msg_type: msgType,
+        content: content || fileName || "",
+        status: "sent"
+      };
+      if (fileUrl) rowToInsert.file_url = fileUrl;
+      if (fileName) rowToInsert.file_name = fileName;
+
+      let { data, error } = await client
         .from("chat_messages")
-        .insert({
-          sender_phone: currentUser.phone_number,
-          receiver_phone: BOT_PHONE,
-          msg_type: "text",
-          content: cleanContent,
-          status: "sent"
-        })
+        .insert(rowToInsert)
         .select()
         .maybeSingle();
 
+      // Fallback if optional file_url / file_name columns aren't in chat_messages
+      if (error && (fileUrl || fileName)) {
+        const compactRow = {
+          sender_phone: rowToInsert.sender_phone,
+          receiver_phone: rowToInsert.receiver_phone,
+          msg_type: msgType,
+          content: fileUrl ? `${fileName || "File"}: ${fileUrl}` : content,
+          status: "sent"
+        };
+        const retry = await client.from("chat_messages").insert(compactRow).select().maybeSingle();
+        data = retry.data;
+        error = retry.error;
+      }
+
       if (error) {
-        alert("Failed to send message: " + error.message);
+        alert("Send failed: " + error.message);
         return;
       }
       if (data) appendMessageRow(data);
@@ -309,14 +566,40 @@
       renderedIds.add(key);
 
       const list = document.getElementById("messagesList");
-      const isMe = String(msg.sender_phone || "").trim() === String(currentUser?.phone_number || "").trim();
+      const myPhone = String(currentUser?.phone_number || "").trim();
+      const isMe = String(msg.sender_phone || "").trim() === myPhone;
 
       const row = document.createElement("div");
       row.className = `msg-row ${isMe ? "me" : "peer"}`;
 
       const bubble = document.createElement("div");
       bubble.className = "bubble";
-      bubble.textContent = String(msg.content || "");
+
+      const textVal = String(msg.content || "");
+      const mediaUrl = String(msg.file_url || "").trim();
+      const mediaName = String(msg.file_name || "").trim();
+
+      if (msg.msg_type === "image" && (mediaUrl || textVal.startsWith("http") || textVal.startsWith("data:image"))) {
+        const src = mediaUrl || textVal;
+        if (mediaName) bubble.appendChild(document.createTextNode(mediaName));
+        const img = document.createElement("img");
+        img.className = "msg-img";
+        img.src = src;
+        img.alt = mediaName || "Shared image";
+        bubble.appendChild(img);
+      } else if ((msg.msg_type === "audio" || msg.msg_type === "file") && (mediaUrl || textVal.startsWith("http") || textVal.startsWith("data:"))) {
+        const href = mediaUrl || textVal;
+        bubble.appendChild(document.createTextNode(mediaName || (msg.msg_type === "audio" ? "Voice note" : "Attachment")));
+        const link = document.createElement("a");
+        link.className = "file-link";
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = msg.msg_type === "audio" ? "🔊 Open Voice Note" : `📎 Open ${mediaName || "File"}`;
+        bubble.appendChild(link);
+      } else {
+        bubble.textContent = textVal;
+      }
 
       if (isBotMenuMessage(msg)) {
         const chipsBox = document.createElement("div");
@@ -329,7 +612,7 @@
           btn.addEventListener("click", () => {
             const input = document.getElementById("msgInput");
             if (input) input.value = chip.command;
-            insertChatMessage(chip.command).then(() => {
+            sendMessagePayload({ content: chip.command, msgType: "text" }).then(() => {
               if (input) input.value = "";
             });
           });
@@ -340,7 +623,7 @@
 
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = `${isMe ? "You" : "Bot 8848100980"} · ${formatTime(msg.created_at)}`;
+      meta.textContent = `${isMe ? "You" : activePeer.name} · ${formatTime(msg.created_at)}`;
 
       row.appendChild(bubble);
       row.appendChild(meta);
@@ -348,17 +631,17 @@
       list.scrollTop = list.scrollHeight;
     }
 
-    async function loadConversation() {
+    async function loadMessages() {
       const client = await ensureSupabaseReady();
-      if (!client || !currentUser?.phone_number) return;
+      if (!client || !currentUser?.phone_number || !activePeer?.phone) return;
 
-      const myPhone = String(currentUser.phone_number).trim();
+      const me = String(currentUser.phone_number).trim();
+      const peer = String(activePeer.phone).trim();
+
       const { data, error } = await client
         .from("chat_messages")
         .select("*")
-        .or(
-          `and(sender_phone.eq.${myPhone},receiver_phone.eq.${BOT_PHONE}),and(sender_phone.eq.${BOT_PHONE},receiver_phone.eq.${myPhone})`
-        )
+        .or(`and(sender_phone.eq.${me},receiver_phone.eq.${peer}),and(sender_phone.eq.${peer},receiver_phone.eq.${me})`)
         .order("created_at", { ascending: true });
 
       if (!error && Array.isArray(data)) {
@@ -366,13 +649,25 @@
       }
     }
 
-    async function openChatScreen() {
-      document.getElementById("userSubLabel").textContent =
-        `${currentUser.display_name || currentUser.client_id} (${currentUser.phone_number})`;
+    async function openChatWith(phone, name) {
+      activePeer = { phone: String(phone).trim(), name: name || phone };
+      renderedIds.clear();
+      document.getElementById("messagesList").innerHTML = "";
+      document.getElementById("peerTitle").textContent = activePeer.name;
+      document.getElementById("peerSub").textContent = activePeer.phone;
       showScreen("chat-screen");
-      await loadConversation();
+      await loadMessages();
       if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(loadConversation, 2500);
+      pollTimer = setInterval(loadMessages, 2500);
+    }
+
+    async function openContactsScreen() {
+      if (pollTimer) clearInterval(pollTimer);
+      loadSavedContacts();
+      document.getElementById("contactsUserSub").textContent =
+        `${currentUser.display_name || currentUser.client_id} (${currentUser.phone_number})`;
+      showScreen("contacts-screen");
+      await renderContactsList();
     }
 
     async function activateClient() {
@@ -412,27 +707,164 @@
 
       currentUser = data;
       try { localStorage.setItem("tb_chat_user", JSON.stringify(data)); } catch (_) {}
-      await openChatScreen();
+      await openContactsScreen();
     }
 
+    // File & Media Upload
+    async function uploadMediaBlob(blobOrFile, suggestedName, msgType) {
+      const client = await ensureSupabaseReady();
+      if (!client) return;
+
+      const fileName = `${Date.now()}_${suggestedName || "attachment"}`;
+      const pathKey = `${currentUser.phone_number}/${fileName}`;
+
+      try {
+        const { error: upErr } = await client.storage.from(STORAGE_BUCKET).upload(pathKey, blobOrFile);
+        if (!upErr) {
+          const { data: pub } = client.storage.from(STORAGE_BUCKET).getPublicUrl(pathKey);
+          if (pub?.publicUrl) {
+            await sendMessagePayload({
+              content: msgType === "image" ? `Photo: ${suggestedName}` : `File: ${suggestedName}`,
+              msgType,
+              fileUrl: pub.publicUrl,
+              fileName: suggestedName
+            });
+            return;
+          }
+        }
+      } catch (_) {}
+
+      // Fallback data URL if bucket isn't configured
+      const reader = new FileReader();
+      reader.onload = async () => {
+        await sendMessagePayload({
+          content: String(reader.result || ""),
+          msgType,
+          fileUrl: String(reader.result || ""),
+          fileName: suggestedName
+        });
+      };
+      reader.readAsDataURL(blobOrFile);
+    }
+
+    // Event Listeners
     document.getElementById("btnActivate").addEventListener("click", activateClient);
 
     document.getElementById("btnLogout").addEventListener("click", () => {
       if (pollTimer) clearInterval(pollTimer);
       currentUser = null;
-      renderedIds.clear();
-      document.getElementById("messagesList").innerHTML = "";
       try { localStorage.removeItem("tb_chat_user"); } catch (_) {}
       showScreen("login-screen");
+    });
+
+    document.getElementById("btnOpenBotDirect").addEventListener("click", () => {
+      openChatWith(BOT_PHONE, "Techbay Bot (Reports)");
+    });
+
+    document.getElementById("btnBackContacts").addEventListener("click", openContactsScreen);
+
+    document.getElementById("addContactForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nameEl = document.getElementById("newContactName");
+      const phoneEl = document.getElementById("newContactPhone");
+      const phone = (phoneEl.value || "").trim();
+      const name = (nameEl.value || "").trim() || phone;
+      if (!phone) return;
+
+      if (!customContacts.some((c) => c.phone === phone)) {
+        customContacts.push({ phone, name, isBot: false });
+        saveContacts();
+      }
+      nameEl.value = "";
+      phoneEl.value = "";
+      await renderContactsList();
     });
 
     document.getElementById("composerForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("msgInput");
-      const text = (input?.value || "").trim();
+      const text = (input.value || "").trim();
       if (!text) return;
       input.value = "";
-      await insertChatMessage(text);
+      await sendMessagePayload({ content: text, msgType: "text" });
+    });
+
+    document.getElementById("btnAttachFile").addEventListener("click", () => {
+      document.getElementById("fileInput").click();
+    });
+
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const isImg = String(file.type || "").startsWith("image/");
+      await uploadMediaBlob(file, file.name, isImg ? "image" : "file");
+      e.target.value = "";
+    });
+
+    document.getElementById("btnVoiceNote").addEventListener("click", async () => {
+      const btn = document.getElementById("btnVoiceNote");
+      if (!isRecordingVoice) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          audioChunks = [];
+          mediaRecorder = new MediaRecorder(stream);
+          mediaRecorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
+          };
+          mediaRecorder.onstop = async () => {
+            stream.getTracks().forEach((t) => t.stop());
+            const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
+            await uploadMediaBlob(audioBlob, "voice-note.webm", "audio");
+          };
+          mediaRecorder.start();
+          isRecordingVoice = true;
+          btn.classList.add("recording");
+          btn.textContent = "⏹";
+        } catch (err) {
+          alert("Microphone permission unavailable: " + (err.message || err));
+        }
+      } else {
+        isRecordingVoice = false;
+        btn.classList.remove("recording");
+        btn.textContent = "🎤";
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          mediaRecorder.stop();
+        }
+      }
+    });
+
+    document.getElementById("btnVoiceCall").addEventListener("click", async () => {
+      const banner = document.getElementById("callBanner");
+      const statusEl = document.getElementById("callStatusText");
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        callMuted = false;
+        document.getElementById("btnMuteCall").textContent = "Mute";
+        banner.classList.add("active");
+        statusEl.textContent = `Voice call active with ${activePeer.name} (${activePeer.phone})`;
+        await sendMessagePayload({
+          content: `📞 Started voice call with ${activePeer.phone}`,
+          msgType: "text"
+        });
+      } catch (err) {
+        alert("Could not start voice call: " + (err.message || err));
+      }
+    });
+
+    document.getElementById("btnMuteCall").addEventListener("click", () => {
+      callMuted = !callMuted;
+      if (localStream) {
+        localStream.getAudioTracks().forEach((t) => (t.enabled = !callMuted));
+      }
+      document.getElementById("btnMuteCall").textContent = callMuted ? "Unmute" : "Mute";
+    });
+
+    document.getElementById("btnHangupCall").addEventListener("click", () => {
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      document.getElementById("callBanner").classList.remove("active");
     });
 
     window.addEventListener("DOMContentLoaded", async () => {
@@ -443,7 +875,7 @@
       } catch (_) {}
 
       if (currentUser && currentUser.phone_number) {
-        await openChatScreen();
+        await openContactsScreen();
       } else {
         showScreen("login-screen");
       }

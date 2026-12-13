@@ -7,7 +7,9 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     body { font-family: sans-serif; margin: 0; background: #ece5dd; }
-    .screen { display: none; height: 100vh; flex-direction: column; }
+    html, body { height: 100%; overflow: hidden; }
+    /* --app-h = the really visible height (it shrinks when the keyboard opens), so the typing bar never hides */
+    .screen { display: none; position: fixed; top: 0; left: 0; right: 0; height: 100vh; height: var(--app-h, 100dvh); flex-direction: column; overflow-y: auto; }
     .active { display: flex; }
     .header { background: #075e54; color: white; padding: 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .box { padding: 18px; background: white; margin: 16px; border-radius: 8px; }
@@ -51,6 +53,35 @@
     }
     .call-row { display: flex; justify-content: center; gap: 20px; }
     .cbtn { width: 64px; height: 64px; border-radius: 50%; font-size: 22px; display: flex; align-items: center; justify-content: center; }
+
+    #messages { overscroll-behavior: contain; }
+    .msg, .contact-item { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    .msg-deleted { color: #6b7280; font-size: 14px; }
+    .jump-btn { display: none; position: absolute; right: 14px; bottom: 74px; width: 42px; height: 42px; padding: 0; margin: 0; border-radius: 50%; background: #075e54; color: #fff; font-size: 18px; box-shadow: 0 2px 8px rgba(0,0,0,.35); z-index: 5; }
+
+    /* pop-up dialogs (message options, clear chat) */
+    .tb-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 2000; align-items: center; justify-content: center; padding: 18px; }
+    .tb-modal-card { width: 100%; max-width: 360px; background: #fff; border-radius: 14px; padding: 18px 16px 10px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+    .tb-modal-title { font-size: 18px; font-weight: 700; color: #111827; margin-bottom: 6px; }
+    .tb-modal-text { font-size: 14.5px; color: #4b5563; margin-bottom: 10px; line-height: 1.4; }
+    .tb-btn.plain { background: #e5e7eb; color: #111827; }
+    .tb-btn.danger { background: #dc2626; color: #fff; }
+    .tb-toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: rgba(17,24,39,.92); color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 14px; z-index: 3000; display: none; max-width: 85%; text-align: center; }
+
+    /* Techbay Bot keyword menu */
+    .msg.bot-menu { background: transparent; padding: 0; max-width: 94%; }
+    .msg.bot-menu .msg-meta { padding: 2px 6px 0 6px; }
+    .bot-card { white-space: normal; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.18); border: 1px solid #e5e7eb; }
+    .bot-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: linear-gradient(135deg, #075e54, #128c7e); color: #fff; }
+    .bot-ava { width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; font-size: 20px; flex: none; }
+    .bot-title { font-size: 17px; font-weight: 700; line-height: 1.2; }
+    .bot-sub { font-size: 13px; opacity: .9; margin-top: 2px; }
+    .bot-group { font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: #6b7280; padding: 12px 14px 4px 14px; }
+    .bot-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 14px 6px 14px; }
+    .bot-chip { width: auto; margin: 0; padding: 9px 15px; background: #e7f5f3; color: #075e54; border: 1.5px solid #128c7e; border-radius: 20px; font-size: 14.5px; font-weight: 600; }
+    .bot-chip:active { background: #128c7e; color: #fff; }
+    .bot-chip:disabled { opacity: .55; }
+    .bot-foot { font-size: 12px; color: #6b7280; padding: 8px 14px 12px 14px; }
   </style>
 </head>
 <body>
@@ -86,6 +117,7 @@
       <button type="button" class="icon-btn" onclick="startAppCall()">📞</button>
     </div>
     <div id="messages"></div>
+    <button type="button" id="jump-bottom" class="jump-btn" title="Latest messages" onclick="jumpToLatest()">⬇</button>
     <div class="input-bar">
       <input type="file" id="img-input" accept="image/*" style="display:none;" onchange="sendImage()" />
       <input type="file" id="file-input" style="display:none;" onchange="sendFile()" />
@@ -117,6 +149,9 @@
   </div>
 
   <audio id="remote-audio" autoplay playsinline></audio>
+
+  <div id="tb-modal" class="tb-modal"><div id="tb-modal-card" class="tb-modal-card"></div></div>
+  <div id="tb-toast" class="tb-toast"></div>
 
   <script>
     const SUPABASE_URL = 'https://ibqdujwkwgqptajgpjll.supabase.co';
@@ -383,12 +418,334 @@
       };
     }
 
+    // ===================== layout, scrolling, long-press, dialogs =====================
+    let stickToBottom = true;
+
+    function syncAppHeight() {
+      const vv = window.visualViewport;
+      const h = (vv && vv.height) ? vv.height : window.innerHeight;
+      document.documentElement.style.setProperty('--app-h', Math.round(h) + 'px');
+      if (stickToBottom) scrollMessagesToBottom();
+    }
+
+    function scrollMessagesToBottom() {
+      const box = document.getElementById('messages');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+
+    function updateJumpButton() {
+      const btn = document.getElementById('jump-bottom');
+      if (btn) btn.style.display = stickToBottom ? 'none' : 'block';
+    }
+
+    function jumpToLatest() {
+      stickToBottom = true;
+      scrollMessagesToBottom();
+      updateJumpButton();
+    }
+
+    function showToast(message) {
+      const el = document.getElementById('tb-toast');
+      if (!el) return;
+      el.textContent = message;
+      el.style.display = 'block';
+      clearTimeout(window._tbToastTimer);
+      window._tbToastTimer = setTimeout(() => { el.style.display = 'none'; }, 2200);
+    }
+
+    // buttons: [{ label, value, kind: 'plain' | 'danger' }]. Resolves with the tapped value (null = cancelled).
+    function showDialog({ title, text, buttons }) {
+      return new Promise((resolve) => {
+        const overlay = document.getElementById('tb-modal');
+        const card = document.getElementById('tb-modal-card');
+        card.innerHTML = '';
+        if (title) {
+          const t = document.createElement('div');
+          t.className = 'tb-modal-title';
+          t.textContent = title;
+          card.appendChild(t);
+        }
+        if (text) {
+          const p = document.createElement('div');
+          p.className = 'tb-modal-text';
+          p.textContent = text;
+          card.appendChild(p);
+        }
+        const close = (value) => { overlay.style.display = 'none'; resolve(value); };
+        for (const b of buttons) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = b.label;
+          btn.className = 'tb-btn ' + (b.kind || 'plain');
+          btn.onclick = () => close(b.value);
+          card.appendChild(btn);
+        }
+        overlay.onclick = (e) => { if (e.target === overlay) close(null); };
+        overlay.style.display = 'flex';
+      });
+    }
+
+    // Long press (about half a second) on items inside "container". A normal tap is not affected.
+    function attachLongPress(container, itemSelector, onLongPress) {
+      let timer = null;
+      let fired = false;
+      let startX = 0;
+      let startY = 0;
+      const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+      container.addEventListener('pointerdown', (e) => {
+        const item = e.target.closest ? e.target.closest(itemSelector) : null;
+        if (!item) return;
+        fired = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        cancel();
+        timer = setTimeout(() => {
+          timer = null;
+          fired = true;
+          if (navigator.vibrate) { try { navigator.vibrate(15); } catch (_) {} }
+          onLongPress(item);
+        }, 550);
+      });
+      container.addEventListener('pointermove', (e) => {
+        if (timer && (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10)) cancel();
+      });
+      container.addEventListener('pointerup', cancel);
+      container.addEventListener('pointercancel', cancel);
+      container.addEventListener('pointerleave', cancel);
+      container.addEventListener('contextmenu', (e) => {
+        if (e.target.closest && e.target.closest(itemSelector)) e.preventDefault();
+      });
+      // the tap that ends a long press must not also open the chat / the card
+      container.addEventListener('click', (e) => {
+        if (fired) { fired = false; e.stopImmediatePropagation(); e.preventDefault(); }
+      }, true);
+    }
+
+    function setupChatInteractions() {
+      syncAppHeight();
+      window.addEventListener('resize', syncAppHeight);
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', syncAppHeight);
+
+      const box = document.getElementById('messages');
+      box.addEventListener('scroll', () => {
+        stickToBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 120;
+        updateJumpButton();
+      });
+      // always stay on the newest message while the user is at the bottom
+      new MutationObserver(() => { if (stickToBottom) requestAnimationFrame(scrollMessagesToBottom); })
+        .observe(box, { childList: true, subtree: true });
+      box.addEventListener('load', () => { if (stickToBottom) scrollMessagesToBottom(); }, true);
+      box.addEventListener('loadedmetadata', () => { if (stickToBottom) scrollMessagesToBottom(); }, true);
+
+      attachLongPress(box, '.msg', (el) => openMessageMenu(el));
+      attachLongPress(document.getElementById('contact-list'), '.contact-item',
+        (el) => clearChatWith(el.dataset.phone, el.dataset.name));
+
+      box.addEventListener('click', (ev) => {
+        const chip = ev.target.closest ? ev.target.closest('.bot-chip') : null;
+        if (!chip || chip.disabled) return;
+        chip.disabled = true;
+        setTimeout(() => { chip.disabled = false; }, 1500);
+        sendQuickText(chip.dataset.cmd);
+      });
+
+      const input = document.getElementById('msg-text');
+      input.addEventListener('focus', () => {
+        stickToBottom = true;
+        setTimeout(() => { scrollMessagesToBottom(); updateJumpButton(); }, 350);
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); sendText(); }
+      });
+    }
+
+    async function sendQuickText(text) {
+      const input = document.getElementById('msg-text');
+      const previous = input.value;
+      input.value = text;
+      await sendText();
+      if (!input.value) input.value = previous;
+    }
+
+    // ===================== delete one message / clear a chat =====================
+    function msgIsHiddenForMe(m) {
+      const me = String(currentUser.phone_number);
+      return (String(m.sender_phone) === me && m.deleted_by_sender === true) ||
+             (String(m.receiver_phone) === me && m.deleted_by_receiver === true);
+    }
+
+    function messageSig(m) {
+      return `${m.status || 'sent'}|${m.msg_type}|${m.content}|${m.deleted_by_sender ? 1 : 0}${m.deleted_by_receiver ? 1 : 0}${m.deleted_for_all ? 1 : 0}`;
+    }
+
+    function deleteErrText(err) {
+      const msg = String((err && err.message) || err || '');
+      if (/column|deleted_by|deleted_for/i.test(msg)) {
+        return 'Delete needs one database update. Run chat_messages_delete_update.sql in Supabase, then try again.';
+      }
+      return 'Delete error: ' + msg;
+    }
+
+    async function copyToClipboard(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch (_) { return false; }
+      }
+    }
+
+    async function openMessageMenu(msgEl) {
+      if (!sb || !currentUser) return;
+      const idStr = String(msgEl.id || '').replace(/^msg-/, '');
+      const m = window._tbMessageCache && window._tbMessageCache.get(idStr);
+      if (!m) return; // still being sent
+      const mine = String(m.sender_phone) === String(currentUser.phone_number);
+
+      const buttons = [];
+      if (m.msg_type === 'text' && m.content && !m.deleted_for_all && !parseBotMenu(m.content)) {
+        buttons.push({ label: '📋 Copy text', value: 'copy', kind: 'plain' });
+      }
+      buttons.push({ label: '🗑️ Delete for me', value: 'me', kind: 'danger' });
+      if (mine && !m.deleted_for_all) {
+        buttons.push({ label: '🗑️ Delete for everyone', value: 'all', kind: 'danger' });
+      }
+      buttons.push({ label: 'Cancel', value: null, kind: 'plain' });
+
+      const choice = await showDialog({ title: 'Message options', buttons });
+      if (choice === 'copy') {
+        showToast((await copyToClipboard(m.content)) ? 'Copied' : 'Could not copy');
+      } else if (choice === 'me') {
+        await deleteMessageForMe(m);
+      } else if (choice === 'all') {
+        await deleteMessageForEveryone(m);
+      }
+    }
+
+    async function deleteMessageForMe(m) {
+      const mine = String(m.sender_phone) === String(currentUser.phone_number);
+      const patch = mine ? { deleted_by_sender: true } : { deleted_by_receiver: true };
+      const { error } = await sb.from('chat_messages').update(patch).eq('id', m.id);
+      if (error) return alert(deleteErrText(error));
+      Object.assign(m, patch);
+      const el = document.getElementById('msg-' + m.id);
+      if (el) el.remove();
+      renderedMessageSnapshot.set(m.id, messageSig(m));
+      showToast('Message deleted');
+    }
+
+    async function deleteMessageForEveryone(m) {
+      const patch = { deleted_for_all: true };
+      if (m.msg_type === 'text') patch.content = '';
+      const { error } = await sb.from('chat_messages').update(patch).eq('id', m.id);
+      if (error) return alert(deleteErrText(error));
+      Object.assign(m, patch);
+      renderedMessageSnapshot.set(m.id, messageSig(m));
+      upsertMessageElement(m);
+      showToast('Message deleted for everyone');
+    }
+
+    async function clearChatWith(phone, name) {
+      if (!sb || !currentUser || !phone) return;
+      const ok = await showDialog({
+        title: 'Clear chat?',
+        text: `All messages with ${name || phone} will be cleared from your chat. The other person keeps their copy.`,
+        buttons: [
+          { label: 'Yes, clear chat', value: true, kind: 'danger' },
+          { label: 'Cancel', value: false, kind: 'plain' }
+        ]
+      });
+      if (!ok) return;
+
+      const me = String(currentUser.phone_number);
+      const a = await sb.from('chat_messages').update({ deleted_by_sender: true })
+        .eq('sender_phone', me).eq('receiver_phone', phone);
+      const b = await sb.from('chat_messages').update({ deleted_by_receiver: true })
+        .eq('sender_phone', phone).eq('receiver_phone', me);
+      if (a.error || b.error) return alert(deleteErrText(a.error || b.error));
+
+      if (activePeer === phone) {
+        document.getElementById('messages').innerHTML = '';
+        renderedMessageSnapshot.clear();
+        if (window._tbMessageCache) window._tbMessageCache.clear();
+      }
+      showToast('Chat cleared');
+    }
+
+    // ===================== Techbay Bot keyword menu =====================
+    const BOT_MENU_GROUPS = [
+      ['📊 Sales', ['Today', 'Month', 'Year']],
+      ['👥 Customers', ['Customer today', 'Customer month']],
+      ['📦 Products', ['Product today', 'Product month']]
+    ];
+
+    function isGreeting(text) {
+      return /^(hi+|hello+|hey+|hai+|hlo|menu|help|start|keywords?|commands?|options?)[\s!.?]*$/i.test(String(text || '').trim());
+    }
+
+    async function buildGreetingReply(senderPhone) {
+      let name = String(senderPhone || '');
+      try {
+        const { data } = await sb.from('chat_clients')
+          .select('client_id, display_name')
+          .eq('phone_number', senderPhone)
+          .maybeSingle();
+        if (data) name = data.client_id || data.display_name || name;
+      } catch (_) {}
+      const lines = [`Hi ${name}, what would you like to know?`, '', 'Available keywords:'];
+      for (const [title, items] of BOT_MENU_GROUPS) lines.push(`${title}: ${items.join(' · ')}`);
+      lines.push('', 'Tap a keyword to get the report.');
+      lines.push('[[menu:' + BOT_MENU_GROUPS.map(([t, items]) => `${t}=${items.join(',')}`).join(';') + ']]');
+      return lines.join('\n');
+    }
+
+    // The last line "[[menu:...]]" turns a normal text message into the keyword card.
+    // Old versions of the page simply show the readable text above it.
+    function parseBotMenu(content) {
+      const m = String(content || '').match(/^([\s\S]*?)\n*\[\[menu:([^\]]*)\]\]\s*$/);
+      if (!m) return null;
+      const heading = m[1].split('\n')[0].trim();
+      const groups = m[2].split(';').map((g) => {
+        const i = g.indexOf('=');
+        return i < 0 ? null : [g.slice(0, i).trim(), g.slice(i + 1).split(',').map((x) => x.trim()).filter(Boolean)];
+      }).filter((g) => g && g[1].length);
+      return groups.length ? { heading, groups } : null;
+    }
+
+    function renderBotMenuHtml(menu) {
+      const hm = menu.heading.match(/^Hi (.+?),\s*(.*)$/i);
+      let title = menu.heading;
+      let sub = 'Choose a report below';
+      if (hm) {
+        title = `Hi ${hm[1]} 👋`;
+        sub = hm[2].charAt(0).toUpperCase() + hm[2].slice(1);
+      }
+      const groups = menu.groups.map(([gTitle, items]) =>
+        `<div class="bot-group">${escapeHtml(gTitle)}</div><div class="bot-chips">` +
+        items.map((it) => `<button type="button" class="bot-chip" data-cmd="${escapeHtml(it)}">${escapeHtml(it)}</button>`).join('') +
+        `</div>`).join('');
+      return `<div class="bot-card"><div class="bot-head"><span class="bot-ava">🤖</span><div><div class="bot-title">${escapeHtml(title)}</div><div class="bot-sub">${escapeHtml(sub)}</div></div></div>${groups}<div class="bot-foot">Tap a keyword: it is sent as your message and the report follows.</div></div>`;
+    }
+
     async function openChat(phone, name) {
       if (!sb || !currentUser) return;
       activePeer = phone;
       renderedMessageSnapshot.clear();
+      if (window._tbMessageCache) window._tbMessageCache.clear();
       document.getElementById('chat-with-name').innerText = name;
       document.getElementById('messages').innerHTML = '';
+      stickToBottom = true;
+      updateJumpButton();
       showScreen('chat-screen');
       await sb.from('chat_messages')
         .update({ status: 'read' })
@@ -396,6 +753,7 @@
         .eq('receiver_phone', currentUser.phone_number)
         .neq('status', 'read');
       await syncMessagesIncremental(true);
+      jumpToLatest();
     }
 
     function tickIcon(status) {
@@ -425,7 +783,9 @@
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       div.innerHTML = `<div class="msg-body">${initialBodyHtml}</div><div class="msg-meta"><span>${nowTime}</span>${tickIcon(statusText)}</div>`;
       box.appendChild(div);
+      stickToBottom = true;
       box.scrollTop = box.scrollHeight;
+      updateJumpButton();
       return div;
     }
 
@@ -449,7 +809,7 @@
       if (oldDiv) {
         oldDiv.id = 'msg-' + dbRow.id;
       }
-      const sig = `${dbRow.status || 'sent'}|${dbRow.msg_type}|${dbRow.content}`;
+      const sig = messageSig(dbRow);
       renderedMessageSnapshot.set(dbRow.id, sig);
       upsertMessageElement(dbRow);
     }
@@ -659,7 +1019,7 @@
       let addedOrChanged = false;
 
       for (const m of data) {
-        const sig = `${m.status || 'sent'}|${m.msg_type}|${m.content}`;
+        const sig = messageSig(m);
         if (renderedMessageSnapshot.get(m.id) !== sig) {
           renderedMessageSnapshot.set(m.id, sig);
           upsertMessageElement(m);
@@ -674,6 +1034,12 @@
 
     function upsertMessageElement(m) {
       const box = document.getElementById('messages');
+      if (msgIsHiddenForMe(m)) {
+        const gone = document.getElementById('msg-' + m.id);
+        if (gone) gone.remove();
+        if (window._tbMessageCache) window._tbMessageCache.delete(String(m.id));
+        return;
+      }
       const isSent = m.sender_phone === currentUser.phone_number;
       const elId = 'msg-' + m.id;
       let div = document.getElementById(elId);
@@ -689,7 +1055,12 @@
       }
       const bodyEl = div.querySelector('.msg-body');
       if (!bodyEl) return;
-      if (m.msg_type === 'image') loadImageIntoBubble(m, bodyEl);
+      const menuData = (m.msg_type === 'text' && !m.deleted_for_all && String(m.sender_phone) === BOT_NUMBER)
+        ? parseBotMenu(m.content) : null;
+      div.classList.toggle('bot-menu', !!menuData);
+      if (m.deleted_for_all) bodyEl.innerHTML = '<i class="msg-deleted">🚫 This message was deleted</i>';
+      else if (menuData) bodyEl.innerHTML = renderBotMenuHtml(menuData);
+      else if (m.msg_type === 'image') loadImageIntoBubble(m, bodyEl);
       else if (m.msg_type === 'voice') loadVoiceIntoBubble(m, bodyEl);
       else if (m.msg_type === 'file') bodyEl.innerHTML = renderFileBubble(m);
       else bodyEl.textContent = m.content || '';
@@ -1151,13 +1522,15 @@
     async function processIncomingBotCommands() {
       if (!sb || !currentUser || currentUser.phone_number !== BOT_NUMBER) return;
 
-      const { data: incoming } = await sb
+      // newest 60 messages (the old query returned the OLDEST 30, so new commands were ignored after 30 messages)
+      const { data: incomingDesc } = await sb
         .from('chat_messages')
         .select('*')
         .eq('receiver_phone', BOT_NUMBER)
         .eq('msg_type', 'text')
-        .order('created_at', { ascending: true })
-        .limit(30);
+        .order('created_at', { ascending: false })
+        .limit(60);
+      const incoming = (incomingDesc || []).slice().reverse();
 
       for (const msg of (incoming || [])) {
         if (!msg || processedBotMsgIds.has(msg.id)) continue;
@@ -1176,7 +1549,9 @@
         try {
           // Use the message's server timestamp as "now": it stays right even when this device's clock is wrong.
           const serverNowMs = Date.parse(msg.created_at);
-          const replyText = await buildPosCommandReply(msg.sender_phone, msg.content, serverNowMs);
+          const replyText = isGreeting(msg.content)
+            ? await buildGreetingReply(msg.sender_phone)
+            : await buildPosCommandReply(msg.sender_phone, msg.content, serverNowMs);
           if (replyText) {
             await sb.from('chat_messages').insert({
               sender_phone: BOT_NUMBER,
@@ -1468,6 +1843,7 @@
     }
 
     window.addEventListener('DOMContentLoaded', async () => {
+      setupChatInteractions();
       if (currentUser && currentUser.phone_number) {
         await ensureSupabaseReady();
         openContactsScreen().catch(() => showScreen('login-screen'));

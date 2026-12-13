@@ -147,29 +147,49 @@
       border-radius: 999px;
     }
 
-    /* Call / Voice Banner */
-    .call-banner {
-      display: none;
+    /* Dedicated Call Page */
+    #call-screen {
       background: #0f172a;
-      color: #fff;
-      padding: 9px 14px;
+      color: #ffffff;
       justify-content: space-between;
       align-items: center;
-      font-size: 13px;
+      padding: 36px 20px;
+      text-align: center;
     }
-    .call-banner.active { display: flex; }
-    .call-controls { display: flex; gap: 6px; }
-    .call-btn {
+    .call-avatar {
+      width: 88px;
+      height: 88px;
+      border-radius: 50%;
+      background: #1e293b;
+      border: 2px solid #38bdf8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 36px;
+      margin: 24px auto 14px;
+    }
+    .call-peer-name { font-size: 22px; font-weight: 700; }
+    .call-peer-phone { font-size: 14px; color: #94a3b8; margin-top: 4px; }
+    .call-state-label { font-size: 15px; color: #38bdf8; margin-top: 14px; font-weight: 600; }
+    .call-action-row {
+      display: flex;
+      gap: 16px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .call-round-btn {
       border: none;
-      border-radius: 6px;
-      padding: 5px 10px;
-      font-size: 12px;
+      border-radius: 999px;
+      padding: 14px 22px;
+      font-size: 15px;
       font-weight: 700;
-      cursor: pointer;
       color: #fff;
+      cursor: pointer;
     }
-    .call-btn.mute { background: #334155; }
-    .call-btn.hangup { background: var(--danger); }
+    .btn-accept { background: var(--green); }
+    .btn-mute-big { background: #334155; }
+    .btn-end-big { background: var(--danger); }
 
     /* Messages */
     .messages {
@@ -204,6 +224,12 @@
       border-radius: 8px;
       display: block;
       margin-top: 6px;
+    }
+    .msg-audio {
+      width: 100%;
+      max-width: 240px;
+      margin-top: 6px;
+      display: block;
     }
     .file-link {
       display: inline-block;
@@ -326,7 +352,6 @@
       </div>
     </div>
 
-    <!-- Add Number / Contact Box -->
     <form id="addContactForm" class="add-contact-box">
       <input type="text" id="newContactName" placeholder="Contact name (optional)" />
       <input type="tel" id="newContactPhone" placeholder="Phone number (e.g. 9876543210)" required />
@@ -347,29 +372,36 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="top-btn" id="btnVoiceCall" title="Voice Call">📞 Call</button>
-      </div>
-    </div>
-
-    <!-- Active Voice Call Bar -->
-    <div id="callBanner" class="call-banner">
-      <span id="callStatusText">Voice call connected...</span>
-      <div class="call-controls">
-        <button type="button" class="call-btn mute" id="btnMuteCall">Mute</button>
-        <button type="button" class="call-btn hangup" id="btnHangupCall">End</button>
+        <button type="button" class="top-btn" id="btnVoiceCall">📞 Call</button>
       </div>
     </div>
 
     <div id="messagesList" class="messages"></div>
 
-    <!-- Composer with File, Voice Note & Text -->
     <form id="composerForm" class="composer">
-      <input type="file" id="fileInput" style="display:none;" />
+      <input type="file" id="fileInput" accept="*/*" style="display:none;" />
       <button type="button" class="icon-btn" id="btnAttachFile" title="Attach file or photo">📎</button>
-      <button type="button" class="icon-btn" id="btnVoiceNote" title="Record / Send voice note">🎤</button>
+      <button type="button" class="icon-btn" id="btnVoiceNote" title="Tap to record voice note, tap again to send">🎤</button>
       <input type="text" id="msgInput" placeholder="Type a message or Hi..." autocomplete="off" />
       <button type="submit" class="send-btn">Send</button>
     </form>
+  </div>
+
+  <!-- 4. Dedicated Call Screen -->
+  <div id="call-screen" class="screen">
+    <div>
+      <div style="font-size:13px;letter-spacing:1px;color:#94a3b8;">TECHBAY VOICE CALL</div>
+      <div class="call-avatar" id="callAvatarIcon">📞</div>
+      <div class="call-peer-name" id="callPeerName">Contact</div>
+      <div class="call-peer-phone" id="callPeerPhone"></div>
+      <div class="call-state-label" id="callStateLabel">Ringing...</div>
+    </div>
+
+    <div class="call-action-row">
+      <button type="button" class="call-round-btn btn-accept" id="btnAcceptCall" style="display:none;">Accept</button>
+      <button type="button" class="call-round-btn btn-mute-big" id="btnMuteCallPage">Mute</button>
+      <button type="button" class="call-round-btn btn-end-big" id="btnEndCallPage">End Call</button>
+    </div>
   </div>
 
   <script>
@@ -396,6 +428,9 @@
     let isRecordingVoice = false;
     let callMuted = false;
     let localStream = null;
+    let ringTimer = null;
+    let audioCtx = null;
+    let activeCallSignalId = null;
     const renderedIds = new Set();
 
     function initSupabaseSync() {
@@ -444,6 +479,52 @@
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return "";
       return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    // Ringtone using Web Audio API (no external audio file required)
+    function playRingToneOnce() {
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!audioCtx) audioCtx = new AudioContextClass();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        const osc1 = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc1.type = "sine";
+        osc2.type = "sine";
+        osc1.frequency.setValueAtTime(440, now);
+        osc2.frequency.setValueAtTime(480, now);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.9);
+        osc2.stop(now + 0.9);
+      } catch (_) {}
+    }
+
+    function startRingingSound() {
+      stopRingingSound();
+      playRingToneOnce();
+      ringTimer = setInterval(playRingToneOnce, 1800);
+    }
+
+    function stopRingingSound() {
+      if (ringTimer) {
+        clearInterval(ringTimer);
+        ringTimer = null;
+      }
     }
 
     function loadSavedContacts() {
@@ -510,7 +591,7 @@
 
     async function sendMessagePayload({ content, msgType = "text", fileUrl = "", fileName = "" }) {
       const client = await ensureSupabaseReady();
-      if (!client || !currentUser?.phone_number || !activePeer?.phone) return;
+      if (!client || !currentUser?.phone_number || !activePeer?.phone) return null;
 
       const rowToInsert = {
         sender_phone: String(currentUser.phone_number).trim(),
@@ -528,13 +609,13 @@
         .select()
         .maybeSingle();
 
-      // Fallback if optional file_url / file_name columns aren't in chat_messages
+      // Retry without optional columns if schema doesn't have file_url / file_name
       if (error && (fileUrl || fileName)) {
         const compactRow = {
           sender_phone: rowToInsert.sender_phone,
           receiver_phone: rowToInsert.receiver_phone,
           msg_type: msgType,
-          content: fileUrl ? `${fileName || "File"}: ${fileUrl}` : content,
+          content: fileUrl ? `${fileName || "Attachment"}::${fileUrl}` : content,
           status: "sent"
         };
         const retry = await client.from("chat_messages").insert(compactRow).select().maybeSingle();
@@ -544,9 +625,10 @@
 
       if (error) {
         alert("Send failed: " + error.message);
-        return;
+        return null;
       }
       if (data) appendMessageRow(data);
+      return data;
     }
 
     function isBotMenuMessage(msg) {
@@ -576,26 +658,40 @@
       bubble.className = "bubble";
 
       const textVal = String(msg.content || "");
-      const mediaUrl = String(msg.file_url || "").trim();
-      const mediaName = String(msg.file_name || "").trim();
+      let mediaUrl = String(msg.file_url || "").trim();
+      let mediaName = String(msg.file_name || "").trim();
 
-      if (msg.msg_type === "image" && (mediaUrl || textVal.startsWith("http") || textVal.startsWith("data:image"))) {
+      if (!mediaUrl && textVal.includes("::") && (textVal.includes("data:") || textVal.includes("http"))) {
+        const parts = textVal.split("::");
+        mediaName = parts[0];
+        mediaUrl = parts.slice(1).join("::");
+      }
+
+      if (msg.msg_type === "image" && (mediaUrl || textVal.startsWith("data:image") || textVal.startsWith("http"))) {
         const src = mediaUrl || textVal;
         if (mediaName) bubble.appendChild(document.createTextNode(mediaName));
         const img = document.createElement("img");
         img.className = "msg-img";
         img.src = src;
-        img.alt = mediaName || "Shared image";
+        img.alt = mediaName || "Image";
         bubble.appendChild(img);
-      } else if ((msg.msg_type === "audio" || msg.msg_type === "file") && (mediaUrl || textVal.startsWith("http") || textVal.startsWith("data:"))) {
+      } else if (msg.msg_type === "audio" && (mediaUrl || textVal.startsWith("data:audio") || textVal.startsWith("http"))) {
+        const src = mediaUrl || textVal;
+        bubble.appendChild(document.createTextNode("🎤 Voice message"));
+        const audio = document.createElement("audio");
+        audio.className = "msg-audio";
+        audio.controls = true;
+        audio.src = src;
+        bubble.appendChild(audio);
+      } else if (msg.msg_type === "file" && (mediaUrl || textVal.startsWith("data:") || textVal.startsWith("http"))) {
         const href = mediaUrl || textVal;
-        bubble.appendChild(document.createTextNode(mediaName || (msg.msg_type === "audio" ? "Voice note" : "Attachment")));
         const link = document.createElement("a");
         link.className = "file-link";
         link.href = href;
+        link.download = mediaName || "attachment";
         link.target = "_blank";
         link.rel = "noopener";
-        link.textContent = msg.msg_type === "audio" ? "🔊 Open Voice Note" : `📎 Open ${mediaName || "File"}`;
+        link.textContent = `📎 ${mediaName || "Download File"}`;
         bubble.appendChild(link);
       } else {
         bubble.textContent = textVal;
@@ -631,6 +727,30 @@
       list.scrollTop = list.scrollHeight;
     }
 
+    function handleIncomingCallSignal(msg) {
+      if (!msg || !currentUser?.phone_number) return;
+      const me = String(currentUser.phone_number).trim();
+      const sender = String(msg.sender_phone || "").trim();
+      const receiver = String(msg.receiver_phone || "").trim();
+      const text = String(msg.content || "");
+
+      // Incoming call to me
+      if (receiver === me && sender !== me && text.startsWith("INCOMING_CALL:")) {
+        if (document.getElementById("call-screen").classList.contains("active")) return;
+        activePeer = { phone: sender, name: sender };
+        activeCallSignalId = msg.id || null;
+        document.getElementById("callPeerName").textContent = sender;
+        document.getElementById("callPeerPhone").textContent = sender;
+        document.getElementById("callStateLabel").textContent = "Incoming call...";
+        document.getElementById("btnAcceptCall").style.display = "inline-block";
+        showScreen("call-screen");
+        startRingingSound();
+      } else if (receiver === me && sender !== me && text === "END_CALL") {
+        cleanupCallState();
+        showScreen("chat-screen");
+      }
+    }
+
     async function loadMessages() {
       const client = await ensureSupabaseReady();
       if (!client || !currentUser?.phone_number || !activePeer?.phone) return;
@@ -645,7 +765,10 @@
         .order("created_at", { ascending: true });
 
       if (!error && Array.isArray(data)) {
-        for (const m of data) appendMessageRow(m);
+        for (const m of data) {
+          appendMessageRow(m);
+          handleIncomingCallSignal(m);
+        }
       }
     }
 
@@ -668,6 +791,7 @@
         `${currentUser.display_name || currentUser.client_id} (${currentUser.phone_number})`;
       showScreen("contacts-screen");
       await renderContactsList();
+      pollTimer = setInterval(loadMessages, 3000);
     }
 
     async function activateClient() {
@@ -710,41 +834,78 @@
       await openContactsScreen();
     }
 
-    // File & Media Upload
-    async function uploadMediaBlob(blobOrFile, suggestedName, msgType) {
-      const client = await ensureSupabaseReady();
-      if (!client) return;
+    function readBlobAsDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read file."));
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.readAsDataURL(blob);
+      });
+    }
 
-      const fileName = `${Date.now()}_${suggestedName || "attachment"}`;
-      const pathKey = `${currentUser.phone_number}/${fileName}`;
+    async function sendAttachment(blobOrFile, fileName, msgType) {
+      const client = await ensureSupabaseReady();
+      if (!client || !currentUser?.phone_number) return;
+
+      const safeName = `${Date.now()}_${fileName || "file"}`;
+      const storagePath = `${currentUser.phone_number}/${safeName}`;
 
       try {
-        const { error: upErr } = await client.storage.from(STORAGE_BUCKET).upload(pathKey, blobOrFile);
+        const { error: upErr } = await client.storage.from(STORAGE_BUCKET).upload(storagePath, blobOrFile, {
+          contentType: blobOrFile.type || "application/octet-stream",
+          upsert: false
+        });
         if (!upErr) {
-          const { data: pub } = client.storage.from(STORAGE_BUCKET).getPublicUrl(pathKey);
+          const { data: pub } = client.storage.from(STORAGE_BUCKET).getPublicUrl(storagePath);
           if (pub?.publicUrl) {
             await sendMessagePayload({
-              content: msgType === "image" ? `Photo: ${suggestedName}` : `File: ${suggestedName}`,
+              content: msgType === "audio" ? "🎤 Voice message" : fileName,
               msgType,
               fileUrl: pub.publicUrl,
-              fileName: suggestedName
+              fileName
             });
             return;
           }
         }
       } catch (_) {}
 
-      // Fallback data URL if bucket isn't configured
-      const reader = new FileReader();
-      reader.onload = async () => {
-        await sendMessagePayload({
-          content: String(reader.result || ""),
-          msgType,
-          fileUrl: String(reader.result || ""),
-          fileName: suggestedName
-        });
-      };
-      reader.readAsDataURL(blobOrFile);
+      // Reliable fallback using Data URL if Storage bucket is not created/public
+      const dataUrl = await readBlobAsDataUrl(blobOrFile);
+      await sendMessagePayload({
+        content: dataUrl,
+        msgType,
+        fileUrl: dataUrl,
+        fileName
+      });
+    }
+
+    function pickSupportedAudioMime() {
+      if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+        return "";
+      }
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/aac",
+        "audio/3gpp"
+      ];
+      for (const mime of candidates) {
+        if (MediaRecorder.isTypeSupported(mime)) return mime;
+      }
+      return "";
+    }
+
+    function cleanupCallState() {
+      stopRingingSound();
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      callMuted = false;
+      activeCallSignalId = null;
+      document.getElementById("btnMuteCallPage").textContent = "Mute";
+      document.getElementById("btnAcceptCall").style.display = "none";
     }
 
     // Event Listeners
@@ -752,6 +913,7 @@
 
     document.getElementById("btnLogout").addEventListener("click", () => {
       if (pollTimer) clearInterval(pollTimer);
+      cleanupCallState();
       currentUser = null;
       try { localStorage.removeItem("tb_chat_user"); } catch (_) {}
       showScreen("login-screen");
@@ -789,39 +951,52 @@
       await sendMessagePayload({ content: text, msgType: "text" });
     });
 
+    // File Attachment
     document.getElementById("btnAttachFile").addEventListener("click", () => {
       document.getElementById("fileInput").click();
     });
 
     document.getElementById("fileInput").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const isImg = String(file.type || "").startsWith("image/");
-      await uploadMediaBlob(file, file.name, isImg ? "image" : "file");
       e.target.value = "";
+      if (!file) return;
+      const isImage = String(file.type || "").startsWith("image/");
+      await sendAttachment(file, file.name, isImage ? "image" : "file");
     });
 
+    // Voice Note Recording & Sending
     document.getElementById("btnVoiceNote").addEventListener("click", async () => {
       const btn = document.getElementById("btnVoiceNote");
       if (!isRecordingVoice) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+          return alert("Voice recording is not supported in this browser/WebView.");
+        }
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           audioChunks = [];
-          mediaRecorder = new MediaRecorder(stream);
+          const mimeType = pickSupportedAudioMime();
+          mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
           mediaRecorder.ondataavailable = (ev) => {
             if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
           };
+
           mediaRecorder.onstop = async () => {
             stream.getTracks().forEach((t) => t.stop());
-            const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
-            await uploadMediaBlob(audioBlob, "voice-note.webm", "audio");
+            const actualMime = mediaRecorder.mimeType || mimeType || "audio/mp4";
+            const ext = actualMime.includes("mp4") || actualMime.includes("aac") ? "m4a" : "webm";
+            const audioBlob = new Blob(audioChunks, { type: actualMime });
+            if (audioBlob.size > 0) {
+              await sendAttachment(audioBlob, `voice_${Date.now()}.${ext}`, "audio");
+            }
           };
+
           mediaRecorder.start();
           isRecordingVoice = true;
           btn.classList.add("recording");
           btn.textContent = "⏹";
         } catch (err) {
-          alert("Microphone permission unavailable: " + (err.message || err));
+          alert("Microphone error: " + (err.message || err));
         }
       } else {
         isRecordingVoice = false;
@@ -833,38 +1008,57 @@
       }
     });
 
+    // Outgoing Call Page + Ringtone + Recipient Signal
     document.getElementById("btnVoiceCall").addEventListener("click", async () => {
-      const banner = document.getElementById("callBanner");
-      const statusEl = document.getElementById("callStatusText");
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        callMuted = false;
-        document.getElementById("btnMuteCall").textContent = "Mute";
-        banner.classList.add("active");
-        statusEl.textContent = `Voice call active with ${activePeer.name} (${activePeer.phone})`;
-        await sendMessagePayload({
-          content: `📞 Started voice call with ${activePeer.phone}`,
-          msgType: "text"
-        });
-      } catch (err) {
-        alert("Could not start voice call: " + (err.message || err));
+      if (!activePeer?.phone || activePeer.phone === BOT_PHONE) {
+        return alert("Select a contact phone number to make a voice call.");
       }
+
+      document.getElementById("callPeerName").textContent = activePeer.name;
+      document.getElementById("callPeerPhone").textContent = activePeer.phone;
+      document.getElementById("callStateLabel").textContent = "Calling & ringing...";
+      document.getElementById("btnAcceptCall").style.display = "none";
+      showScreen("call-screen");
+      startRingingSound();
+
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
+      } catch (_) {}
+
+      await sendMessagePayload({
+        content: `INCOMING_CALL:${currentUser.phone_number}`,
+        msgType: "text"
+      });
     });
 
-    document.getElementById("btnMuteCall").addEventListener("click", () => {
+    document.getElementById("btnAcceptCall").addEventListener("click", async () => {
+      stopRingingSound();
+      document.getElementById("btnAcceptCall").style.display = "none";
+      document.getElementById("callStateLabel").textContent = "Connected";
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
+      } catch (_) {}
+      await sendMessagePayload({ content: "CALL_ACCEPTED", msgType: "text" });
+    });
+
+    document.getElementById("btnMuteCallPage").addEventListener("click", () => {
       callMuted = !callMuted;
       if (localStream) {
         localStream.getAudioTracks().forEach((t) => (t.enabled = !callMuted));
       }
-      document.getElementById("btnMuteCall").textContent = callMuted ? "Unmute" : "Mute";
+      document.getElementById("btnMuteCallPage").textContent = callMuted ? "Unmute" : "Mute";
     });
 
-    document.getElementById("btnHangupCall").addEventListener("click", () => {
-      if (localStream) {
-        localStream.getTracks().forEach((t) => t.stop());
-        localStream = null;
+    document.getElementById("btnEndCallPage").addEventListener("click", async () => {
+      cleanupCallState();
+      showScreen("chat-screen");
+      if (activePeer?.phone && activePeer.phone !== BOT_PHONE) {
+        await sendMessagePayload({ content: "END_CALL", msgType: "text" });
       }
-      document.getElementById("callBanner").classList.remove("active");
     });
 
     window.addEventListener("DOMContentLoaded", async () => {

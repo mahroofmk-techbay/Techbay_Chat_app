@@ -300,33 +300,87 @@
       if (!sb || !currentUser) return;
       const phoneInput = document.getElementById('new-phone');
       const phone = (phoneInput?.value || '').trim();
-      if (!phone || phone === currentUser.phone_number) return;
+      const me = String(currentUser.phone_number);
+      if (!phone || phone === me) return;
+
+      // The bot is already in everybody's list.
+      if (phone === BOT_NUMBER) {
+        if (phoneInput) phoneInput.value = '';
+        return alert('Techbay Bot is already in your list.');
+      }
 
       const { data: target, error } = await sb.from('chat_clients').select('*').eq('phone_number', phone).maybeSingle();
       if (error || !target) return alert('Phone number not found');
 
-      const { error: upsertErr } = await sb.from('chat_contacts').upsert({
-        owner_phone: currentUser.phone_number,
-        contact_phone: target.phone_number,
-        saved_name: target.display_name
-      });
-      if (upsertErr) return alert('Contact save error: ' + upsertErr.message);
+      // Saved only for this user (owner_phone). added_by_user = true marks "added by this client".
+      const existing = await sb.from('chat_contacts')
+        .select('owner_phone')
+        .eq('owner_phone', me)
+        .eq('contact_phone', target.phone_number)
+        .limit(1);
+      if (existing.error) return alert('Contact save error: ' + existing.error.message);
+
+      let saveErr = null;
+      if (existing.data && existing.data.length) {
+        const upd = await sb.from('chat_contacts')
+          .update({ saved_name: target.display_name, added_by_user: true })
+          .eq('owner_phone', me)
+          .eq('contact_phone', target.phone_number);
+        saveErr = upd.error;
+      } else {
+        const ins = await sb.from('chat_contacts').insert({
+          owner_phone: me,
+          contact_phone: target.phone_number,
+          saved_name: target.display_name,
+          added_by_user: true
+        });
+        saveErr = ins.error;
+      }
+      if (saveErr) return alert('Contact save error: ' + saveErr.message);
 
       if (phoneInput) phoneInput.value = '';
       await loadContacts();
     }
 
+    // The list shows: 1) Techbay Bot for everybody, 2) only the numbers THIS user added.
     async function loadContacts() {
       if (!sb || !currentUser) return;
-      const { data } = await sb.from('chat_contacts').select('*').eq('owner_phone', currentUser.phone_number);
+      const me = String(currentUser.phone_number);
       const list = document.getElementById('contact-list');
       if (!list) return;
-      list.innerHTML = (data || []).map(c => `
-        <div class="contact-item" onclick="openChat('${c.contact_phone}', '${escapeHtml(c.saved_name)}')">
+
+      const items = [];
+      if (me !== BOT_NUMBER) {
+        items.push({ contact_phone: BOT_NUMBER, saved_name: 'Techbay Bot' });
+      }
+
+      let hint = '';
+      const res = await sb.from('chat_contacts')
+        .select('*')
+        .eq('owner_phone', me)
+        .eq('added_by_user', true);
+      if (res.error) {
+        hint = 'Contacts need one database update (added_by_user column). Only Techbay Bot is shown until it is done.';
+      } else {
+        for (const c of (res.data || [])) {
+          const phone = String(c.contact_phone || '').trim();
+          if (!phone || phone === BOT_NUMBER || phone === me) continue;
+          if (items.some(i => i.contact_phone === phone)) continue;
+          items.push({ contact_phone: phone, saved_name: c.saved_name || phone });
+        }
+      }
+
+      list.innerHTML = items.map(c => `
+        <div class="contact-item" data-phone="${escapeHtml(c.contact_phone)}" data-name="${escapeHtml(c.saved_name)}">
           <div><b>${escapeHtml(c.saved_name)}</b><br><small>${escapeHtml(c.contact_phone)}</small></div>
           <span>💬</span>
         </div>
-      `).join('');
+      `).join('') + (hint ? `<div style="padding:12px;font-size:12px;color:#b45309;">${escapeHtml(hint)}</div>` : '');
+
+      list.onclick = (ev) => {
+        const item = ev.target.closest ? ev.target.closest('.contact-item') : null;
+        if (item) openChat(item.dataset.phone, item.dataset.name);
+      };
     }
 
     async function openChat(phone, name) {

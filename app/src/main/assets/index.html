@@ -445,13 +445,17 @@
     let presenceBroken = false;                // true when the database functions were not installed yet
     const peerProfiles = new Map();            // phone -> { avatar, avatarVer, loadedVer, lastSeenMs }
     let conversationSummaries = new Map();     // phone -> { last, unread }
+    // People who messaged me but are not in my list still appear (so no message is ever missed).
+    // Set to false to show only the numbers I added myself.
+    const SHOW_UNKNOWN_SENDERS = true;
     let contactItems = [];
+    let strangerItems = [];
     let contactsHint = '';
     let contactsRefreshBusy = false;
 
     function getProfile(phone) {
       const key = String(phone);
-      if (!peerProfiles.has(key)) peerProfiles.set(key, { avatar: '', avatarVer: '', loadedVer: '', lastSeenMs: 0 });
+      if (!peerProfiles.has(key)) peerProfiles.set(key, { avatar: '', avatarVer: '', loadedVer: '', lastSeenMs: 0, lastMsgMs: 0, name: '' });
       return peerProfiles.get(key);
     }
 
@@ -541,8 +545,11 @@
     function presenceText(phone) {
       if (String(phone) === BOT_NUMBER) return 'online';
       const p = getProfile(phone);
-      if (!p.lastSeenMs) return '';
-      return isOnline(phone) ? 'online' : formatLastSeen(p.lastSeenMs);
+      if (isOnline(phone)) return 'online';
+      // best known time: the heartbeat of the new app, or (for people still on the old page) their last message
+      const best = Math.max(p.lastSeenMs || 0, p.lastMsgMs || 0);
+      if (best) return formatLastSeen(best);
+      return presenceBroken ? '' : 'last seen unavailable';
     }
 
     function isMissingFunctionError(err) {
@@ -638,8 +645,32 @@
         let entry = map.get(peer);
         if (!entry) { entry = { last: m, unread: 0 }; map.set(peer, entry); }
         if (String(m.receiver_phone) === me && m.status !== 'read' && !m.deleted_for_all) entry.unread++;
+        if (String(m.sender_phone) === peer && !getProfile(peer).lastMsgMs) {
+          getProfile(peer).lastMsgMs = Date.parse(m.created_at) || 0;   // first one seen = newest
+        }
       }
       conversationSummaries = map;
+
+      // numbers that wrote to me but I have not added: show them too, with their name
+      strangerItems = [];
+      if (SHOW_UNKNOWN_SENDERS) {
+        const known = new Set(contactItems.map((i) => String(i.contact_phone)));
+        known.add(me);
+        const unknown = Array.from(map.keys()).filter((ph) => !known.has(ph));
+        const needName = unknown.filter((ph) => !getProfile(ph).name);
+        if (needName.length) {
+          try {
+            const res = await sb.from('chat_clients').select('phone_number, display_name').in('phone_number', needName);
+            for (const row of (res.data || [])) getProfile(row.phone_number).name = row.display_name || row.phone_number;
+          } catch (_) {}
+        }
+        strangerItems = unknown.map((ph) => ({ contact_phone: ph, saved_name: getProfile(ph).name || ph, stranger: true }));
+      }
+    }
+
+    function allListedItems() {
+      const have = new Set(contactItems.map((i) => String(i.contact_phone)));
+      return [...contactItems, ...strangerItems.filter((i) => !have.has(String(i.contact_phone)))];
     }
 
     function renderContactList() {
@@ -649,8 +680,9 @@
         const s = conversationSummaries.get(String(item.contact_phone));
         return s ? Date.parse(s.last.created_at) || 0 : 0;
       };
-      const bot = contactItems.filter((i) => i.contact_phone === BOT_NUMBER);
-      const others = contactItems.filter((i) => i.contact_phone !== BOT_NUMBER).sort((a, b) => {
+      const everyone = allListedItems();
+      const bot = everyone.filter((i) => i.contact_phone === BOT_NUMBER);
+      const others = everyone.filter((i) => i.contact_phone !== BOT_NUMBER).sort((a, b) => {
         const d = timeOf(b) - timeOf(a);
         return d !== 0 ? d : String(a.saved_name).localeCompare(String(b.saved_name));
       });
@@ -667,11 +699,13 @@
         <div class="contact-item" data-phone="${escapeHtml(c.contact_phone)}" data-name="${escapeHtml(c.saved_name)}">
           ${avatarHtml(c.contact_phone, c.saved_name, '')}
           <div class="ci-main">
-            <div class="ci-top"><b class="ci-name">${escapeHtml(c.saved_name)}</b><span class="ci-time${unread > 0 ? ' unread' : ''}">${escapeHtml(time)}</span></div>
+            <div class="ci-top"><b class="ci-name">${escapeHtml(c.saved_name)}${c.stranger ? ' <small style="font-weight:600;color:#16a34a;">· new number</small>' : ''}</b><span class="ci-time${unread > 0 ? ' unread' : ''}">${escapeHtml(time)}</span></div>
             <div class="ci-bottom"><span class="ci-preview${unread > 0 ? ' unread' : ''}">${escapeHtml(preview)}</span>${badge}</div>
           </div>
         </div>`;
-      }).join('') + (contactsHint ? `<div style="padding:12px;font-size:12px;color:#b45309;">${escapeHtml(contactsHint)}</div>` : '');
+      }).join('')
+        + (contactsHint ? `<div style="padding:12px;font-size:12px;color:#b45309;">${escapeHtml(contactsHint)}</div>` : '')
+        + (presenceBroken ? `<div style="padding:12px;font-size:12px;color:#b45309;">Online status and photos need the database update: run chat_messenger_update.sql in Supabase.</div>` : '');
 
       list.onclick = (ev) => {
         const item = ev.target.closest ? ev.target.closest('.contact-item') : null;
@@ -685,8 +719,9 @@
       contactsRefreshBusy = true;
       try {
         const tasks = [loadConversationSummaries()];
-        if (withPresence) tasks.push(refreshPresence(contactItems.map((i) => i.contact_phone)));
+        if (withPresence) tasks.push(refreshPresence(allListedItems().map((i) => i.contact_phone)));
         await Promise.all(tasks);
+        if (withPresence) await refreshPresence(strangerItems.map((i) => i.contact_phone));
         const screen = document.getElementById('contacts-screen');
         if (screen && screen.classList.contains('active')) renderContactList();
       } finally {

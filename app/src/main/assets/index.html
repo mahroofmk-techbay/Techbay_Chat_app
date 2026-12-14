@@ -1555,7 +1555,59 @@
       }
     }
 
+    async function resolveBillingClientIdForChat() {
+      const phone = String(currentUser?.phone_number || '').trim();
+      const rawCid = String(currentUser?.client_id || '').trim();
+
+      if (sb && phone) {
+        try {
+          const { data: cc } = await sb
+            .from('chat_clients')
+            .select('client_id, phone_number, billing_client_id, workspace_id, pos_client_id')
+            .eq('phone_number', phone)
+            .maybeSingle();
+
+          const linked = cc && (cc.billing_client_id || cc.workspace_id || cc.pos_client_id);
+          if (linked && String(linked).trim()) {
+            return String(linked).trim();
+          }
+        } catch (_) {}
+
+        try {
+          const { data: workspaces } = await sb
+            .from('client_workspaces')
+            .select('*')
+            .eq('is_active', true)
+            .limit(300);
+
+          if (Array.isArray(workspaces)) {
+            const match = workspaces.find(w => {
+              const wPhone = String(w.phone_number ?? w.phone ?? w.mobile ?? '').trim();
+              return wPhone && wPhone === phone;
+            });
+            if (match && match.client_id) {
+              return String(match.client_id).trim();
+            }
+          }
+        } catch (_) {}
+
+        try {
+          const { data: phoneBills } = await sb
+            .from('bills')
+            .select('client_id')
+            .eq('client_id', phone)
+            .limit(1);
+          if (phoneBills && phoneBills.length > 0) {
+            return phone;
+          }
+        } catch (_) {}
+      }
+
+      return rawCid || phone || '';
+    }
+
     async function callTechbayBotEdgeFunction(senderPhone, messageText) {
+      const resolvedClientId = await resolveBillingClientIdForChat();
       const resp = await fetch(TECHBAY_BOT_FN_URL, {
         method: 'POST',
         headers: {
@@ -1566,8 +1618,9 @@
         body: JSON.stringify({
           message: messageText,
           sender_phone: senderPhone,
+          phone_number: senderPhone,
           receiver_phone: BOT_NUMBER,
-          client_id: currentUser?.client_id || 'techbay2026',
+          client_id: resolvedClientId,
           timezone: 'Asia/Kolkata'
         })
       });

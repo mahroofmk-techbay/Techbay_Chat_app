@@ -16,7 +16,7 @@
     input, button { width: 100%; padding: 11px; margin: 6px 0; box-sizing: border-box; font-size: 15px; }
     button { background: #128c7e; color: white; border: none; border-radius: 6px; cursor: pointer; }
     #contact-list { flex: 1; overflow-y: auto; background: white; }
-    .contact-item { padding: 14px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+    .contact-item { padding: 10px 14px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: flex-start; align-items: center; gap: 12px; }
     #messages { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
     .msg { max-width: 82%; padding: 8px 10px 6px 10px; border-radius: 8px; font-size: 15px; word-wrap: break-word; white-space: pre-line; }
     .sent { background: #dcf8c6; align-self: flex-end; }
@@ -82,6 +82,37 @@
     .bot-chip:active { background: #128c7e; color: #fff; }
     .bot-chip:disabled { opacity: .55; }
     .bot-foot { font-size: 12px; color: #6b7280; padding: 8px 14px 12px 14px; }
+
+    /* profile photos (round, left end of every contact) */
+    .avatar { width: 52px; height: 52px; border-radius: 50%; flex: none; position: relative; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 20px; background: #128c7e; }
+    .avatar img { width: 100%; height: 100%; max-width: none; border-radius: 50%; object-fit: cover; display: block; margin: 0; }
+    .avatar.sm { width: 40px; height: 40px; font-size: 16px; }
+    .avatar.xl { width: 150px; height: 150px; font-size: 58px; }
+    .avatar.bot { background: linear-gradient(135deg, #075e54, #25d366); font-size: 26px; }
+    .avatar.sm.bot { font-size: 20px; }
+    .avatar .dot { position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; border-radius: 50%; background: #22c55e; border: 2px solid #fff; }
+    .header .avatar .dot { border-color: #075e54; }
+
+    /* contact rows: name + last message, time + red unread badge */
+    .ci-main { flex: 1; min-width: 0; }
+    .ci-top, .ci-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .ci-bottom { margin-top: 3px; }
+    .ci-name { font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ci-time { font-size: 12px; color: #6b7280; flex: none; }
+    .ci-time.unread { color: #16a34a; font-weight: 700; }
+    .ci-preview { font-size: 14px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+    .ci-preview.unread { color: #111827; font-weight: 600; }
+    .unread-badge { flex: none; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: #ef4444; color: #fff; font-size: 12.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+
+    /* chat header (photo, name, online / last seen) */
+    .chat-peer { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+    .peer-text { min-width: 0; display: flex; flex-direction: column; }
+    .peer-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .peer-text small { font-size: 12.5px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .day-sep { align-self: center; background: rgba(255,255,255,.85); color: #54656f; font-size: 12.5px; padding: 4px 12px; border-radius: 12px; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
+    .profile-body { flex: 1; overflow-y: auto; background: #fff; padding: 26px 22px; text-align: center; }
+    .profile-body .name { font-size: 22px; font-weight: 700; margin-top: 16px; color: #111827; }
+    .profile-body .meta { font-size: 14.5px; color: #6b7280; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -99,7 +130,10 @@
   <!-- 2. CONTACTS SCREEN -->
   <div id="contacts-screen" class="screen">
     <div class="header">
-      <span id="my-info">Chats</span>
+      <div class="chat-peer" style="cursor:pointer;" onclick="openProfile()">
+        <div id="my-avatar-slot"></div>
+        <span id="my-info" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Chats</span>
+      </div>
       <button type="button" style="width:auto; padding:6px 12px; margin:0;" onclick="logout()">Logout</button>
     </div>
     <div style="padding:10px; background:#fff; display:flex; gap:6px;">
@@ -109,11 +143,35 @@
     <div id="contact-list"></div>
   </div>
 
+  <!-- 2b. MY PROFILE SCREEN -->
+  <div id="profile-screen" class="screen">
+    <div class="header">
+      <span onclick="closeProfile()" style="cursor:pointer;">← Back</span>
+      <b>My Profile</b>
+      <span style="width:48px;"></span>
+    </div>
+    <div class="profile-body">
+      <div id="profile-avatar-slot" style="display:flex; justify-content:center;"></div>
+      <input type="file" id="profile-photo-input" accept="image/*" style="display:none;" onchange="onProfilePhotoPicked()" />
+      <div style="max-width:340px; margin:18px auto 0 auto;">
+        <button type="button" onclick="document.getElementById('profile-photo-input').click()">📷 Change profile photo</button>
+        <button type="button" class="tb-btn plain" id="profile-remove-btn" onclick="removeProfilePhoto()">Remove photo</button>
+      </div>
+      <div class="name" id="profile-name"></div>
+      <div class="meta" id="profile-phone"></div>
+      <div class="meta" id="profile-client"></div>
+      <div class="meta" id="profile-msg" style="color:#b45309; margin-top:14px;"></div>
+    </div>
+  </div>
+
   <!-- 3. CHAT SCREEN -->
   <div id="chat-screen" class="screen">
     <div class="header">
       <span onclick="backToContacts()" style="cursor:pointer;">← Back</span>
-      <b id="chat-with-name">Chat</b>
+      <div class="chat-peer" onclick="showPeerPhoto()" style="cursor:pointer;">
+        <div id="chat-avatar-slot"></div>
+        <div class="peer-text"><b id="chat-with-name">Chat</b><small id="chat-presence"></small></div>
+      </div>
       <button type="button" class="icon-btn" onclick="startAppCall()">📞</button>
     </div>
     <div id="messages"></div>
@@ -325,8 +383,12 @@
         infoEl.innerText = `${currentUser.display_name || currentUser.client_id || 'User'} (${currentUser.phone_number})`;
       }
       registerBackgroundWatcher(currentUser.phone_number);
+      renderMyAvatar();
       showScreen('contacts-screen');
+      startPresenceHeartbeat();
+      startUiTick();
       await loadContacts();
+      refreshMyProfile();
       subscribeRealtimeFast();
       startFastSync();
     }
@@ -377,6 +439,261 @@
       await loadContacts();
     }
 
+    // ===================== messenger: photos, online status, unread badges =====================
+    const PRESENCE_ONLINE_MS = 40000;          // seen within the last 40 seconds = online
+    let serverSkewMs = 0;                      // server clock minus this phone's clock
+    let presenceBroken = false;                // true when the database functions were not installed yet
+    const peerProfiles = new Map();            // phone -> { avatar, avatarVer, loadedVer, lastSeenMs }
+    let conversationSummaries = new Map();     // phone -> { last, unread }
+    let contactItems = [];
+    let contactsHint = '';
+    let contactsRefreshBusy = false;
+
+    function getProfile(phone) {
+      const key = String(phone);
+      if (!peerProfiles.has(key)) peerProfiles.set(key, { avatar: '', avatarVer: '', loadedVer: '', lastSeenMs: 0 });
+      return peerProfiles.get(key);
+    }
+
+    function loadAvatarCache() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('tb_avatar_cache') || '{}');
+        for (const [phone, v] of Object.entries(raw)) {
+          const p = getProfile(phone);
+          p.avatar = v.b64 || '';
+          p.loadedVer = v.ver || '';
+        }
+      } catch (_) {}
+    }
+
+    function saveAvatarCache() {
+      try {
+        const out = {};
+        for (const [phone, p] of peerProfiles.entries()) {
+          if (p.avatar) out[phone] = { b64: p.avatar, ver: p.loadedVer };
+        }
+        localStorage.setItem('tb_avatar_cache', JSON.stringify(out));
+      } catch (_) {}
+    }
+
+    function nowServerMs() { return Date.now() + serverSkewMs; }
+
+    function avatarColor(seed) {
+      const palette = ['#128c7e', '#6366f1', '#d97706', '#db2777', '#0891b2', '#7c3aed', '#16a34a', '#dc2626', '#475569'];
+      let h = 0;
+      for (const ch of String(seed)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      return palette[h % palette.length];
+    }
+
+    function initialsOf(name) {
+      const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) return '?';
+      const first = parts[0].charAt(0);
+      const second = parts.length > 1 ? parts[parts.length - 1].charAt(0) : '';
+      return (first + second).toUpperCase();
+    }
+
+    function photoOf(phone) {
+      const me = String(currentUser && currentUser.phone_number);
+      if (String(phone) === me) return (currentUser && currentUser.avatar_b64) || '';
+      return getProfile(phone).avatar || '';
+    }
+
+    function isOnline(phone) {
+      if (String(phone) === BOT_NUMBER) return true;
+      const p = getProfile(phone);
+      return !!p.lastSeenMs && (nowServerMs() - p.lastSeenMs) < PRESENCE_ONLINE_MS;
+    }
+
+    function avatarHtml(phone, name, size) {
+      const photo = photoOf(phone);
+      const isBot = String(phone) === BOT_NUMBER;
+      const cls = 'avatar' + (size ? ' ' + size : '') + (isBot && !photo ? ' bot' : '');
+      const bg = (!photo && !isBot) ? ` style="background:${avatarColor(phone)}"` : '';
+      const inner = photo
+        ? `<img alt="" src="data:image/jpeg;base64,${photo}">`
+        : (isBot ? '🤖' : escapeHtml(initialsOf(name)));
+      const dot = (size !== 'xl' && isOnline(phone)) ? '<span class="dot"></span>' : '';
+      return `<div class="${cls}"${bg}>${inner}${dot}</div>`;
+    }
+
+    function timeOfDayLabel(d) {
+      return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function dayDiff(d) {
+      const now = new Date(nowServerMs());
+      const a = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const b = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      return Math.round((a - b) / 86400000);
+    }
+
+    function formatLastSeen(ms) {
+      const d = new Date(ms);
+      const diff = dayDiff(d);
+      if (diff <= 0) return `last seen today at ${timeOfDayLabel(d)}`;
+      if (diff === 1) return `last seen yesterday at ${timeOfDayLabel(d)}`;
+      const sameYear = d.getFullYear() === new Date(nowServerMs()).getFullYear();
+      const date = d.toLocaleDateString([], sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+      return `last seen ${date} at ${timeOfDayLabel(d)}`;
+    }
+
+    function presenceText(phone) {
+      if (String(phone) === BOT_NUMBER) return 'online';
+      const p = getProfile(phone);
+      if (!p.lastSeenMs) return '';
+      return isOnline(phone) ? 'online' : formatLastSeen(p.lastSeenMs);
+    }
+
+    function isMissingFunctionError(err) {
+      return !!err && /function|schema cache|could not find|does not exist/i.test(String(err.message || err));
+    }
+
+    async function touchPresence() {
+      if (!sb || !currentUser || presenceBroken) return;
+      try {
+        const { error } = await sb.rpc('chat_touch', { p_phone: String(currentUser.phone_number) });
+        if (isMissingFunctionError(error)) presenceBroken = true;
+      } catch (_) {}
+    }
+
+    function startPresenceHeartbeat() {
+      if (window._tbHeartbeat) clearInterval(window._tbHeartbeat);
+      touchPresence();
+      window._tbHeartbeat = setInterval(() => {
+        if (document.visibilityState !== 'hidden') touchPresence();
+      }, 15000);
+    }
+
+    // last-seen time (server clock) + who changed their photo; downloads only photos that changed
+    async function refreshPresence(phones) {
+      if (!sb || !currentUser || presenceBroken) return;
+      const list = (phones || []).map(String).filter((ph) => ph && ph !== BOT_NUMBER && ph !== String(currentUser.phone_number));
+      if (!list.length) return;
+      try {
+        const { data, error } = await sb.rpc('chat_presence', { p_phones: list });
+        if (error) {
+          if (isMissingFunctionError(error)) presenceBroken = true;
+          return;
+        }
+        const changed = [];
+        for (const r of (data || [])) {
+          const p = getProfile(r.phone_number);
+          p.lastSeenMs = r.last_seen_at ? Date.parse(r.last_seen_at) : 0;
+          p.avatarVer = r.avatar_updated_at || '';
+          if (r.server_now) serverSkewMs = Date.parse(r.server_now) - Date.now();
+          if (p.avatarVer !== p.loadedVer) changed.push(String(r.phone_number));
+        }
+        if (changed.length) {
+          const res = await sb.from('chat_clients').select('phone_number, avatar_b64').in('phone_number', changed);
+          if (!res.error) {
+            for (const row of (res.data || [])) {
+              const p = getProfile(row.phone_number);
+              p.avatar = row.avatar_b64 || '';
+              p.loadedVer = p.avatarVer;
+            }
+            saveAvatarCache();
+          }
+        }
+      } catch (_) {}
+    }
+
+    function previewText(m) {
+      const mine = String(m.sender_phone) === String(currentUser.phone_number);
+      let body;
+      if (m.deleted_for_all) body = '🚫 This message was deleted';
+      else if (m.msg_type === 'image') body = '📷 Photo';
+      else if (m.msg_type === 'voice') body = '🎤 Voice message';
+      else if (m.msg_type === 'file') body = '📎 File';
+      else {
+        const menu = parseBotMenu(m.content);
+        body = menu ? menu.heading : String(m.content || '').replace(/\s+/g, ' ').trim();
+      }
+      return (mine ? 'You: ' : '') + body;
+    }
+
+    function listTimeLabel(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const diff = dayDiff(d);
+      if (diff <= 0) return timeOfDayLabel(d);
+      if (diff === 1) return 'Yesterday';
+      return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    }
+
+    // newest message + number of unread messages for every conversation, from one query
+    async function loadConversationSummaries() {
+      if (!sb || !currentUser) return;
+      const me = String(currentUser.phone_number);
+      const { data, error } = await sb.from('chat_messages')
+        .select('*')
+        .or(`sender_phone.eq.${me},receiver_phone.eq.${me}`)
+        .order('created_at', { ascending: false })
+        .limit(600);
+      if (error || !data) return;
+      const map = new Map();
+      for (const m of data) {
+        if (msgIsHiddenForMe(m)) continue;
+        const peer = String(m.sender_phone) === me ? String(m.receiver_phone) : String(m.sender_phone);
+        let entry = map.get(peer);
+        if (!entry) { entry = { last: m, unread: 0 }; map.set(peer, entry); }
+        if (String(m.receiver_phone) === me && m.status !== 'read' && !m.deleted_for_all) entry.unread++;
+      }
+      conversationSummaries = map;
+    }
+
+    function renderContactList() {
+      const list = document.getElementById('contact-list');
+      if (!list || !currentUser) return;
+      const timeOf = (item) => {
+        const s = conversationSummaries.get(String(item.contact_phone));
+        return s ? Date.parse(s.last.created_at) || 0 : 0;
+      };
+      const bot = contactItems.filter((i) => i.contact_phone === BOT_NUMBER);
+      const others = contactItems.filter((i) => i.contact_phone !== BOT_NUMBER).sort((a, b) => {
+        const d = timeOf(b) - timeOf(a);
+        return d !== 0 ? d : String(a.saved_name).localeCompare(String(b.saved_name));
+      });
+
+      let totalUnread = 0;
+      list.innerHTML = [...bot, ...others].map((c) => {
+        const s = conversationSummaries.get(String(c.contact_phone));
+        const unread = s ? s.unread : 0;
+        totalUnread += unread;
+        const preview = s ? previewText(s.last) : String(c.contact_phone);
+        const time = s ? listTimeLabel(s.last.created_at) : '';
+        const badge = unread > 0 ? `<span class="unread-badge">${unread > 99 ? '99+' : unread}</span>` : '';
+        return `
+        <div class="contact-item" data-phone="${escapeHtml(c.contact_phone)}" data-name="${escapeHtml(c.saved_name)}">
+          ${avatarHtml(c.contact_phone, c.saved_name, '')}
+          <div class="ci-main">
+            <div class="ci-top"><b class="ci-name">${escapeHtml(c.saved_name)}</b><span class="ci-time${unread > 0 ? ' unread' : ''}">${escapeHtml(time)}</span></div>
+            <div class="ci-bottom"><span class="ci-preview${unread > 0 ? ' unread' : ''}">${escapeHtml(preview)}</span>${badge}</div>
+          </div>
+        </div>`;
+      }).join('') + (contactsHint ? `<div style="padding:12px;font-size:12px;color:#b45309;">${escapeHtml(contactsHint)}</div>` : '');
+
+      list.onclick = (ev) => {
+        const item = ev.target.closest ? ev.target.closest('.contact-item') : null;
+        if (item) openChat(item.dataset.phone, item.dataset.name);
+      };
+      document.title = (totalUnread > 0 ? `(${totalUnread}) ` : '') + 'Techbay Chat';
+    }
+
+    async function refreshContactsMeta(withPresence) {
+      if (contactsRefreshBusy || !sb || !currentUser) return;
+      contactsRefreshBusy = true;
+      try {
+        const tasks = [loadConversationSummaries()];
+        if (withPresence) tasks.push(refreshPresence(contactItems.map((i) => i.contact_phone)));
+        await Promise.all(tasks);
+        const screen = document.getElementById('contacts-screen');
+        if (screen && screen.classList.contains('active')) renderContactList();
+      } finally {
+        contactsRefreshBusy = false;
+      }
+    }
+
     // The list shows: 1) Techbay Bot for everybody, 2) only the numbers THIS user added.
     async function loadContacts() {
       if (!sb || !currentUser) return;
@@ -389,33 +706,180 @@
         items.push({ contact_phone: BOT_NUMBER, saved_name: 'Techbay Bot' });
       }
 
-      let hint = '';
+      contactsHint = '';
       const res = await sb.from('chat_contacts')
         .select('*')
         .eq('owner_phone', me)
         .eq('added_by_user', true);
       if (res.error) {
-        hint = 'Contacts need one database update (added_by_user column). Only Techbay Bot is shown until it is done.';
+        contactsHint = 'Contacts need one database update (added_by_user column). Only Techbay Bot is shown until it is done.';
       } else {
         for (const c of (res.data || [])) {
           const phone = String(c.contact_phone || '').trim();
           if (!phone || phone === BOT_NUMBER || phone === me) continue;
-          if (items.some(i => i.contact_phone === phone)) continue;
+          if (items.some((i) => i.contact_phone === phone)) continue;
           items.push({ contact_phone: phone, saved_name: c.saved_name || phone });
         }
       }
+      contactItems = items;
+      renderContactList();              // instant: shows what is already known
+      await refreshContactsMeta(true);  // then unread counts, last messages, online status, photos
+    }
 
-      list.innerHTML = items.map(c => `
-        <div class="contact-item" data-phone="${escapeHtml(c.contact_phone)}" data-name="${escapeHtml(c.saved_name)}">
-          <div><b>${escapeHtml(c.saved_name)}</b><br><small>${escapeHtml(c.contact_phone)}</small></div>
-          <span>💬</span>
-        </div>
-      `).join('') + (hint ? `<div style="padding:12px;font-size:12px;color:#b45309;">${escapeHtml(hint)}</div>` : '');
+    // ----- my own profile photo
+    function renderMyAvatar() {
+      const slot = document.getElementById('my-avatar-slot');
+      if (slot && currentUser) slot.innerHTML = avatarHtml(currentUser.phone_number, currentUser.display_name || currentUser.client_id, 'sm');
+    }
 
-      list.onclick = (ev) => {
-        const item = ev.target.closest ? ev.target.closest('.contact-item') : null;
-        if (item) openChat(item.dataset.phone, item.dataset.name);
-      };
+    function renderProfile() {
+      if (!currentUser) return;
+      const name = currentUser.display_name || currentUser.client_id || 'User';
+      document.getElementById('profile-avatar-slot').innerHTML = avatarHtml(currentUser.phone_number, name, 'xl');
+      document.getElementById('profile-name').textContent = name;
+      document.getElementById('profile-phone').textContent = '📱 ' + currentUser.phone_number;
+      document.getElementById('profile-client').textContent = currentUser.client_id ? 'Client ID: ' + currentUser.client_id : '';
+      document.getElementById('profile-remove-btn').style.display = currentUser.avatar_b64 ? 'block' : 'none';
+    }
+
+    function openProfile() {
+      document.getElementById('profile-msg').textContent = '';
+      renderProfile();
+      showScreen('profile-screen');
+    }
+
+    function closeProfile() {
+      showScreen('contacts-screen');
+      renderMyAvatar();
+      renderContactList();
+    }
+
+    function fileToAvatarB64(file, size = 192) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const side = Math.min(img.width, img.height);
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL('image/jpeg', 0.82).split(',')[1]);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This file is not a valid picture')); };
+        img.src = url;
+      });
+    }
+
+    async function saveMyAvatar(b64) {
+      const msgEl = document.getElementById('profile-msg');
+      const { error } = await sb.rpc('chat_set_avatar', { p_phone: String(currentUser.phone_number), p_avatar: b64 || '' });
+      if (error) {
+        msgEl.textContent = isMissingFunctionError(error)
+          ? 'Profile photos need one database update. Run chat_messenger_update.sql in Supabase, then try again.'
+          : 'Could not save the photo: ' + error.message;
+        return false;
+      }
+      currentUser.avatar_b64 = b64 || '';
+      try { localStorage.setItem('tb_chat_user', JSON.stringify(currentUser)); } catch (_) {}
+      renderProfile();
+      renderMyAvatar();
+      msgEl.textContent = '';
+      showToast(b64 ? 'Profile photo updated' : 'Profile photo removed');
+      return true;
+    }
+
+    async function onProfilePhotoPicked() {
+      const input = document.getElementById('profile-photo-input');
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        await saveMyAvatar(await fileToAvatarB64(file));
+      } catch (err) {
+        document.getElementById('profile-msg').textContent = err.message;
+      } finally {
+        input.value = '';
+      }
+    }
+
+    async function removeProfilePhoto() {
+      await saveMyAvatar('');
+    }
+
+    async function refreshMyProfile() {
+      try {
+        const { data } = await sb.from('chat_clients')
+          .select('display_name, avatar_b64')
+          .eq('phone_number', String(currentUser.phone_number))
+          .maybeSingle();
+        if (data) {
+          if (data.display_name) currentUser.display_name = data.display_name;
+          currentUser.avatar_b64 = data.avatar_b64 || '';
+          try { localStorage.setItem('tb_chat_user', JSON.stringify(currentUser)); } catch (_) {}
+          renderMyAvatar();
+        }
+      } catch (_) {}
+    }
+
+    // ----- chat header: photo + online / last seen
+    function updateChatHeaderPresence() {
+      const el = document.getElementById('chat-presence');
+      if (!el || !activePeer) return;
+      const text = presenceText(activePeer);
+      el.textContent = text;
+      el.style.display = text ? 'block' : 'none';
+      const slot = document.getElementById('chat-avatar-slot');
+      if (slot) slot.innerHTML = avatarHtml(activePeer, document.getElementById('chat-with-name').innerText, 'sm');
+    }
+
+    function showPeerPhoto() {
+      if (!activePeer) return;
+      const photo = photoOf(activePeer);
+      if (!photo) return;
+      showDialog({
+        title: document.getElementById('chat-with-name').innerText,
+        text: presenceText(activePeer),
+        imageSrc: 'data:image/jpeg;base64,' + photo,
+        buttons: [{ label: 'Close', value: null, kind: 'plain' }]
+      });
+    }
+
+    // newest-first tick: contact list every 3 s (online status every 9 s); chat header presence every 9 s
+    function startUiTick() {
+      if (window._tbUiTimer) clearInterval(window._tbUiTimer);
+      let n = 0;
+      window._tbUiTimer = setInterval(async () => {
+        n++;
+        if (!sb || !currentUser) return;
+        const contactsOpen = document.getElementById('contacts-screen').classList.contains('active');
+        const chatOpen = document.getElementById('chat-screen').classList.contains('active');
+        if (contactsOpen) {
+          await refreshContactsMeta(n % 3 === 0);
+        } else if (chatOpen && activePeer && n % 3 === 0) {
+          await refreshPresence([activePeer]);
+          updateChatHeaderPresence();
+        }
+      }, 3000);
+    }
+
+    // ----- day separators ("Today", "Yesterday", date) inside a chat
+    function dayLabelFor(d) {
+      const diff = dayDiff(d);
+      if (diff <= 0) return 'Today';
+      if (diff === 1) return 'Yesterday';
+      return d.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+    }
+
+    function ensureDaySeparator(d) {
+      const box = document.getElementById('messages');
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      if (box.dataset.lastDay === key) return;
+      box.dataset.lastDay = key;
+      const sep = document.createElement('div');
+      sep.className = 'day-sep';
+      sep.textContent = dayLabelFor(d);
+      box.appendChild(sep);
     }
 
     // ===================== layout, scrolling, long-press, dialogs =====================
@@ -454,7 +918,7 @@
     }
 
     // buttons: [{ label, value, kind: 'plain' | 'danger' }]. Resolves with the tapped value (null = cancelled).
-    function showDialog({ title, text, buttons }) {
+    function showDialog({ title, text, buttons, imageSrc }) {
       return new Promise((resolve) => {
         const overlay = document.getElementById('tb-modal');
         const card = document.getElementById('tb-modal-card');
@@ -464,6 +928,12 @@
           t.className = 'tb-modal-title';
           t.textContent = title;
           card.appendChild(t);
+        }
+        if (imageSrc) {
+          const img = document.createElement('img');
+          img.src = imageSrc;
+          img.style.cssText = 'width:100%; border-radius:10px; margin-bottom:10px; display:block;';
+          card.appendChild(img);
         }
         if (text) {
           const p = document.createElement('div');
@@ -676,6 +1146,7 @@
 
       if (activePeer === phone) {
         document.getElementById('messages').innerHTML = '';
+        document.getElementById('messages').dataset.lastDay = '';
         renderedMessageSnapshot.clear();
         if (window._tbMessageCache) window._tbMessageCache.clear();
       }
@@ -744,6 +1215,9 @@
       if (window._tbMessageCache) window._tbMessageCache.clear();
       document.getElementById('chat-with-name').innerText = name;
       document.getElementById('messages').innerHTML = '';
+      document.getElementById('messages').dataset.lastDay = '';
+      updateChatHeaderPresence();
+      refreshPresence([phone]).then(() => { if (activePeer === phone) updateChatHeaderPresence(); });
       stickToBottom = true;
       updateJumpButton();
       showScreen('chat-screen');
@@ -782,6 +1256,7 @@
       div.className = 'msg sent';
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       div.innerHTML = `<div class="msg-body">${initialBodyHtml}</div><div class="msg-meta"><span>${nowTime}</span>${tickIcon(statusText)}</div>`;
+      ensureDaySeparator(new Date());
       box.appendChild(div);
       stickToBottom = true;
       box.scrollTop = box.scrollHeight;
@@ -1051,6 +1526,7 @@
         div.id = elId;
         div.className = 'msg ' + (isSent ? 'sent' : 'received');
         div.innerHTML = `<div class="msg-body"></div><div class="msg-meta"><span>${timeStr}</span>${isSent ? tickIcon(m.status || 'sent') : ''}</div>`;
+        ensureDaySeparator(m.created_at ? new Date(m.created_at) : new Date());
         box.appendChild(div);
       }
       const bodyEl = div.querySelector('.msg-body');
@@ -1760,6 +2236,7 @@
         window._tbRealtimeCh = sb.channel('tb-instant-' + currentUser.phone_number)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, async () => {
             await processIncomingBotCommands();
+            if (document.getElementById('contacts-screen').classList.contains('active')) refreshContactsMeta(false);
             if (activePeer && document.getElementById('chat-screen').classList.contains('active')) {
               await sb.from('chat_messages')
                 .update({ status: 'read' })
@@ -1838,11 +2315,18 @@
 
     function logout() {
       stopRingtone();
+      touchPresence();
+      if (window._tbUiTimer) clearInterval(window._tbUiTimer);
+      if (window._tbHeartbeat) clearInterval(window._tbHeartbeat);
       try { localStorage.removeItem('tb_chat_user'); } catch (_) {}
       location.reload();
     }
 
+    document.addEventListener('visibilitychange', () => { if (currentUser) touchPresence(); });
+    window.addEventListener('pagehide', () => { if (currentUser) touchPresence(); });
+
     window.addEventListener('DOMContentLoaded', async () => {
+      loadAvatarCache();
       setupChatInteractions();
       if (currentUser && currentUser.phone_number) {
         await ensureSupabaseReady();

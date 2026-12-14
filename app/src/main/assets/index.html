@@ -217,12 +217,8 @@
     const CHAT_MEDIA_BUCKET = 'chat-media';
     const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
     const BOT_NUMBER = '8848100980';
+    const TECHBAY_BOT_FN_URL = `${SUPABASE_URL}/functions/v1/techbay-bot`;
 
-    // ---- Supabase connection library -------------------------------------------------------------
-    // The page used to download the library once, when it opened. If that single download failed
-    // (no internet at that moment, or the network blocks the CDN) the app stayed broken until it was
-    // restarted ("Supabase client not initialized"). Now the library is loaded again on demand and
-    // several sources are tried, starting with an optional local copy (supabase.js next to index.html).
     const SUPABASE_SOURCES = [
       'supabase.js',
       'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',
@@ -294,7 +290,6 @@
     let tempIdToDbId = new Map();
     let processedBotMsgIds = new Set();
 
-    // Voice message recording state
     let voiceMediaRecorder = null;
     let voiceChunks = [];
     let voiceStream = null;
@@ -400,7 +395,6 @@
       const me = String(currentUser.phone_number);
       if (!phone || phone === me) return;
 
-      // The bot is already in everybody's list.
       if (phone === BOT_NUMBER) {
         if (phoneInput) phoneInput.value = '';
         return alert('Techbay Bot is already in your list.');
@@ -409,7 +403,6 @@
       const { data: target, error } = await sb.from('chat_clients').select('*').eq('phone_number', phone).maybeSingle();
       if (error || !target) return alert('Phone number not found');
 
-      // Saved only for this user (owner_phone). added_by_user = true marks "added by this client".
       const existing = await sb.from('chat_contacts')
         .select('owner_phone')
         .eq('owner_phone', me)
@@ -440,13 +433,11 @@
     }
 
     // ===================== messenger: photos, online status, unread badges =====================
-    const PRESENCE_ONLINE_MS = 40000;          // seen within the last 40 seconds = online
-    let serverSkewMs = 0;                      // server clock minus this phone's clock
-    let presenceBroken = false;                // true when the database functions were not installed yet
-    const peerProfiles = new Map();            // phone -> { avatar, avatarVer, loadedVer, lastSeenMs }
-    let conversationSummaries = new Map();     // phone -> { last, unread }
-    // People who messaged me but are not in my list still appear (so no message is ever missed).
-    // Set to false to show only the numbers I added myself.
+    const PRESENCE_ONLINE_MS = 40000;
+    let serverSkewMs = 0;
+    let presenceBroken = false;
+    const peerProfiles = new Map();
+    let conversationSummaries = new Map();
     const SHOW_UNKNOWN_SENDERS = true;
     let contactItems = [];
     let strangerItems = [];
@@ -546,7 +537,6 @@
       if (String(phone) === BOT_NUMBER) return 'online';
       const p = getProfile(phone);
       if (isOnline(phone)) return 'online';
-      // best known time: the heartbeat of the new app, or (for people still on the old page) their last message
       const best = Math.max(p.lastSeenMs || 0, p.lastMsgMs || 0);
       if (best) return formatLastSeen(best);
       return presenceBroken ? '' : 'last seen unavailable';
@@ -572,7 +562,6 @@
       }, 15000);
     }
 
-    // last-seen time (server clock) + who changed their photo; downloads only photos that changed
     async function refreshPresence(phones) {
       if (!sb || !currentUser || presenceBroken) return;
       const list = (phones || []).map(String).filter((ph) => ph && ph !== BOT_NUMBER && ph !== String(currentUser.phone_number));
@@ -628,7 +617,6 @@
       return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
     }
 
-    // newest message + number of unread messages for every conversation, from one query
     async function loadConversationSummaries() {
       if (!sb || !currentUser) return;
       const me = String(currentUser.phone_number);
@@ -646,12 +634,11 @@
         if (!entry) { entry = { last: m, unread: 0 }; map.set(peer, entry); }
         if (String(m.receiver_phone) === me && m.status !== 'read' && !m.deleted_for_all) entry.unread++;
         if (String(m.sender_phone) === peer && !getProfile(peer).lastMsgMs) {
-          getProfile(peer).lastMsgMs = Date.parse(m.created_at) || 0;   // first one seen = newest
+          getProfile(peer).lastMsgMs = Date.parse(m.created_at) || 0;
         }
       }
       conversationSummaries = map;
 
-      // numbers that wrote to me but I have not added: show them too, with their name
       strangerItems = [];
       if (SHOW_UNKNOWN_SENDERS) {
         const known = new Set(contactItems.map((i) => String(i.contact_phone)));
@@ -729,7 +716,6 @@
       }
     }
 
-    // The list shows: 1) Techbay Bot for everybody, 2) only the numbers THIS user added.
     async function loadContacts() {
       if (!sb || !currentUser) return;
       const me = String(currentUser.phone_number);
@@ -757,11 +743,10 @@
         }
       }
       contactItems = items;
-      renderContactList();              // instant: shows what is already known
-      await refreshContactsMeta(true);  // then unread counts, last messages, online status, photos
+      renderContactList();
+      await refreshContactsMeta(true);
     }
 
-    // ----- my own profile photo
     function renderMyAvatar() {
       const slot = document.getElementById('my-avatar-slot');
       if (slot && currentUser) slot.innerHTML = avatarHtml(currentUser.phone_number, currentUser.display_name || currentUser.client_id, 'sm');
@@ -857,7 +842,6 @@
       } catch (_) {}
     }
 
-    // ----- chat header: photo + online / last seen
     function updateChatHeaderPresence() {
       const el = document.getElementById('chat-presence');
       if (!el || !activePeer) return;
@@ -880,7 +864,6 @@
       });
     }
 
-    // newest-first tick: contact list every 3 s (online status every 9 s); chat header presence every 9 s
     function startUiTick() {
       if (window._tbUiTimer) clearInterval(window._tbUiTimer);
       let n = 0;
@@ -898,7 +881,6 @@
       }, 3000);
     }
 
-    // ----- day separators ("Today", "Yesterday", date) inside a chat
     function dayLabelFor(d) {
       const diff = dayDiff(d);
       if (diff <= 0) return 'Today';
@@ -952,7 +934,6 @@
       window._tbToastTimer = setTimeout(() => { el.style.display = 'none'; }, 2200);
     }
 
-    // buttons: [{ label, value, kind: 'plain' | 'danger' }]. Resolves with the tapped value (null = cancelled).
     function showDialog({ title, text, buttons, imageSrc }) {
       return new Promise((resolve) => {
         const overlay = document.getElementById('tb-modal');
@@ -990,7 +971,6 @@
       });
     }
 
-    // Long press (about half a second) on items inside "container". A normal tap is not affected.
     function attachLongPress(container, itemSelector, onLongPress) {
       let timer = null;
       let fired = false;
@@ -1020,7 +1000,6 @@
       container.addEventListener('contextmenu', (e) => {
         if (e.target.closest && e.target.closest(itemSelector)) e.preventDefault();
       });
-      // the tap that ends a long press must not also open the chat / the card
       container.addEventListener('click', (e) => {
         if (fired) { fired = false; e.stopImmediatePropagation(); e.preventDefault(); }
       }, true);
@@ -1036,7 +1015,6 @@
         stickToBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 120;
         updateJumpButton();
       });
-      // always stay on the newest message while the user is at the bottom
       new MutationObserver(() => { if (stickToBottom) requestAnimationFrame(scrollMessagesToBottom); })
         .observe(box, { childList: true, subtree: true });
       box.addEventListener('load', () => { if (stickToBottom) scrollMessagesToBottom(); }, true);
@@ -1114,7 +1092,7 @@
       if (!sb || !currentUser) return;
       const idStr = String(msgEl.id || '').replace(/^msg-/, '');
       const m = window._tbMessageCache && window._tbMessageCache.get(idStr);
-      if (!m) return; // still being sent
+      if (!m) return;
       const mine = String(m.sender_phone) === String(currentUser.phone_number);
 
       const buttons = [];
@@ -1215,8 +1193,6 @@
       return lines.join('\n');
     }
 
-    // The last line "[[menu:...]]" turns a normal text message into the keyword card.
-    // Old versions of the page simply show the readable text above it.
     function parseBotMenu(content) {
       const m = String(content || '').match(/^([\s\S]*?)\n*\[\[menu:([^\]]*)\]\]\s*$/);
       if (!m) return null;
@@ -1325,8 +1301,6 @@
     }
 
     function escapeHtml(value) {
-      // The entities are written with \u0026 (the & character) so that no editor, chat tool or
-      // copy/paste step can turn them back into plain characters and break the script.
       return String(value ?? '').replace(/[&<>"']/g, ch => ({
         '&': '\u0026amp;',
         '<': '\u0026lt;',
@@ -1581,6 +1555,30 @@
       }
     }
 
+    async function callTechbayBotEdgeFunction(senderPhone, messageText) {
+      const resp = await fetch(TECHBAY_BOT_FN_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${SUPABASE_KEY}`
+        },
+        body: JSON.stringify({
+          message: messageText,
+          sender_phone: senderPhone,
+          receiver_phone: BOT_NUMBER,
+          client_id: currentUser?.client_id || 'techbay2026',
+          timezone: 'Asia/Kolkata'
+        })
+      });
+      const json = await resp.json().catch(() => ({}));
+      let reply = String(json.reply || json.message || json.formatted_text || '').trim();
+      if (reply && isGreeting(messageText) && !parseBotMenu(reply)) {
+        reply += '\n[[menu:' + BOT_MENU_GROUPS.map(([t, items]) => `${t}=${items.join(',')}`).join(';') + ']]';
+      }
+      return reply;
+    }
+
     async function sendText() {
       if (!sb || !currentUser || !activePeer) return;
       const input = document.getElementById('msg-text');
@@ -1596,6 +1594,23 @@
         }).select().single();
         if (error) throw new Error(error.message);
         if (data) finalizeOptimisticBubble(tempId, data);
+
+        if (String(activePeer) === BOT_NUMBER) {
+          const botReply = await callTechbayBotEdgeFunction(currentUser.phone_number, messageText);
+          if (botReply) {
+            const { data: botRow, error: botErr } = await sb.from('chat_messages').insert({
+              sender_phone: BOT_NUMBER,
+              receiver_phone: currentUser.phone_number,
+              msg_type: 'text',
+              content: botReply,
+              status: 'sent'
+            }).select().single();
+            if (!botErr && botRow) {
+              renderedMessageSnapshot.set(botRow.id, messageSig(botRow));
+              upsertMessageElement(botRow);
+            }
+          }
+        }
       } catch (err) {
         const el = document.getElementById('msg-' + tempId);
         if (el) el.remove();
@@ -1715,7 +1730,6 @@
     // TECHBAY BILLING REPORT COMMANDS FOR 8848100980 (PHONE-LINKED)
     // =====================================================================
 
-    // nowMs = time of the customer's message, stamped by the SERVER. The bot device's own clock is only a fallback.
     function getIstDatePrefix(period, nowMs) {
       const baseMs = Number.isFinite(nowMs) ? nowMs : Date.now();
       const istNow = new Date(baseMs + 5.5 * 60 * 60 * 1000);
@@ -1783,7 +1797,6 @@
         if (!text.trim()) continue;
         const lines = text.split(/\r?\n/);
 
-        // 1) The POS adds one line "ITEMS_META:[{name, qty, unitScale, ...}]" to every bill: most exact source.
         let found = false;
         for (const raw of lines) {
           const line = raw.trim();
@@ -1800,7 +1813,6 @@
         }
         if (found) continue;
 
-        // 2) Receipt layout:  "Product: Pen"  then  "Qty: 2 pcs x Rate: INR 10.00 = Total: INR 20.00"
         let currentName = '';
         for (const raw of lines) {
           const line = raw.trim();
@@ -1815,7 +1827,6 @@
         }
         if (found) continue;
 
-        // 3) Old free-text format such as "Pen x 2"
         for (const raw of lines) {
           const line = raw.trim();
           if (!line) continue;
@@ -1889,7 +1900,6 @@
       if (first.error) throw new Error(first.error.message);
       if (first.data && first.data.length) return first.data;
 
-      // Nothing found: the same Client ID may be stored with other capital letters (case-insensitive retry)
       const pattern = String(billingClientId).replace(/[\\%_]/g, ch => '\\' + ch);
       const second = await sb
         .from('bills')
@@ -1945,7 +1955,6 @@
       };
     }
 
-    // Explains an empty report, so a wrong Client ID or a missing sync is visible straight away.
     function describeEmptyResult(res) {
       const botDate = `\nDate used for this report (IST): ${getIstDatePrefix('today', res.nowMs)}`;
       if (!res.fetchedCount) {
@@ -2033,7 +2042,6 @@
     async function processIncomingBotCommands() {
       if (!sb || !currentUser || currentUser.phone_number !== BOT_NUMBER) return;
 
-      // newest 60 messages (the old query returned the OLDEST 30, so new commands were ignored after 30 messages)
       const { data: incomingDesc } = await sb
         .from('chat_messages')
         .select('*')
@@ -2058,7 +2066,6 @@
         if (repliesAfter && repliesAfter.length > 0) continue;
 
         try {
-          // Use the message's server timestamp as "now": it stays right even when this device's clock is wrong.
           const serverNowMs = Date.parse(msg.created_at);
           const replyText = isGreeting(msg.content)
             ? await buildGreetingReply(msg.sender_phone)

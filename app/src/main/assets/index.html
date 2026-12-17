@@ -200,11 +200,9 @@
       <button type="button" class="cbtn" style="background:#dc2626;" onclick="hangupAppCall()">✕</button>
     </div>
 
-    <div id="call-active-btns" class="call-row" style="flex-wrap:wrap;">
-      <button type="button" id="mute-toggle" class="cbtn" style="background:#374151;" onclick="toggleMuteAudio()" title="Mute">🎤</button>
-      <button type="button" id="speaker-toggle" class="cbtn" style="background:#374151;" onclick="toggleSpeakerAudio()" title="Speaker">🔊</button>
-      <button type="button" id="bluetooth-toggle" class="cbtn" style="background:#374151;" onclick="selectBluetoothAudio()" title="Bluetooth audio">ᛒ</button>
-      <button type="button" class="cbtn" style="background:#dc2626;" onclick="hangupAppCall()" title="End call">📞</button>
+    <div id="call-active-btns" class="call-row">
+      <button type="button" id="mute-toggle" class="cbtn" style="background:#374151;" onclick="toggleMuteAudio()">🎤</button>
+      <button type="button" class="cbtn" style="background:#dc2626;" onclick="hangupAppCall()">📞</button>
     </div>
   </div>
 
@@ -290,9 +288,6 @@
     let currentCallId = null;
     let incomingCallData = null;
     let muted = false;
-    let speakerEnabled = false;
-    let selectedOutputDeviceId = '';
-    let callRingTimeout = null;
     let addedIceKeys = new Set();
     let ignoredCallIds = new Set();
     let renderedMessageSnapshot = new Map();
@@ -1197,7 +1192,8 @@
     const BOT_MENU_GROUPS = [
       ['📊 Sales', ['Today', 'Month', 'Year']],
       ['👥 Customers', ['Customer today', 'Customer month']],
-      ['📦 Products', ['Product today', 'Product month']]
+      ['📦 Products', ['Product today', 'Product month']],
+      ['💸 Expenses', ['Expense today', 'Expense month', 'Expense year']]
     ];
 
     function isGreeting(text) {
@@ -1959,15 +1955,96 @@
       return `⚠️ ${res.fetchedCount} bills exist for this Client ID, but none in this period.\nNewest bill in the cloud: ${res.newestCreated || 'unknown date'}${botDate}`;
     }
 
+    async function queryExpensesForClient(billingClientId) {
+      const first = await sb
+        .from('expenses')
+        .select('*')
+        .eq('client_id', billingClientId)
+        .order('created_at', { ascending: false })
+        .limit(1000);
+      if (first.error) throw new Error(first.error.message);
+      if (first.data && first.data.length) return first.data;
+      const pattern = String(billingClientId).replace(/[\\%_]/g, ch => '\\' + ch);
+      const second = await sb
+        .from('expenses')
+        .select('*')
+        .ilike('client_id', pattern)
+        .order('created_at', { ascending: false })
+        .limit(1000);
+      if (!second.error && second.data && second.data.length) return second.data;
+      return [];
+    }
+
+    async function buildExpenseReplyFromRows(senderPhone, period, nowMs) {
+      const billingClientId = await resolveBillingClientId(senderPhone);
+      if (!billingClientId) return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
+      const heading = period === 'today' ? 'TODAY EXPENSE' : period === 'month' ? 'MONTH EXPENSE' : 'YEAR EXPENSE';
+      const data = await queryExpensesForClient(billingClientId);
+      const startMs = new Date(getPeriodStartIso(period, nowMs)).getTime();
+      const dateCutoff = getIstDatePrefix('today', nowMs);
+      const rows = (data || []).filter(e => {
+        const raw = String(e.created_at || '').trim();
+        if (!raw) return false;
+        if (period === 'today' && raw.startsWith(dateCutoff)) return true;
+        const norm = /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}/.test(raw) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)
+          ? raw.replace(' ', 'T') + '+05:30' : raw;
+        const ms = Date.parse(norm);
+        return !Number.isNaN(ms) && ms >= startMs;
+      });
+      if (!rows.length) {
+        return `💸 ${heading} (${billingClientId})\nNo expenses found.` +
+          (data.length ? `\n(${data.length} expenses exist in other periods)` : `\n⚠️ The cloud has NO expenses for this Client ID. Check the billing app shows the expense as synced.`);
+      }
+      const catMap = new Map();
+      let total = 0;
+      for (const e of rows) {
+        const amt = Number(e.amount || 0);
+        const cat = String(e.category || 'General').trim() || 'General';
+        total += amt;
+        catMap.set(cat, (catMap.get(cat) || 0) + amt);
+      }
+      const lines = [`💸 ${heading} (${billingClientId})`, `Entries: ${rows.length}`, `Total Expense: ₹${total.toFixed(2)}`, ''];
+      for (const [cat, amt] of catMap.entries()) lines.push(`• ${cat}: ₹${amt.toFixed(2)}`);
+      return lines.join('\n');
+    }
+
+    // Reads the same totals the billing Report shows (table report_summaries, written by upsert_report_summary).
+    async function buildExpenseReply(senderPhone, period, nowMs) {
+      const billingClientId = await resolveBillingClientId(senderPhone);
+      if (!billingClientId) return `ℹ️ Phone ${senderPhone} is not linked to a Techbay Billing account.`;
+      const heading = period === 'today' ? 'TODAY EXPENSE' : period === 'month' ? 'MONTH EXPENSE' : 'YEAR EXPENSE';
+      const ist = getIstDatePrefix('today', nowMs);               // yyyy-MM-dd in IST
+      const key = period === 'today' ? ist : period === 'month' ? ist.slice(0, 7) : ist.slice(0, 4);
+      try {
+        const { data, error } = await sb.from('report_summaries').select('*')
+          .eq('client_id', billingClientId).eq('period_type', period).eq('period_key', key);
+        if (error) throw new Error(error.message);
+        if (data && data.length) {
+          const all = data.find(r => String(r.branch_id || '').toUpperCase() === 'ALL');
+          const use = all ? [all] : data;                          // avoid double counting branches
+          const total = use.reduce((a, r) => a + Number(r.expense_total ?? r.p_expense_total ?? 0), 0);
+          const updated = use.map(r => r.updated_at).filter(Boolean).sort().pop();
+          return [`💸 ${heading} (${billingClientId})`, `Total Expense: ₹${total.toFixed(2)}`,
+                  updated ? `Last synced: ${updated}` : ''].filter(Boolean).join('\n');
+        }
+      } catch (_) { /* fall back to the individual expense rows */ }
+      return await buildExpenseReplyFromRows(senderPhone, period, nowMs);
+    }
+
     async function buildPosCommandReply(senderPhone, rawMsg, nowMs) {
       const cmd = String(rawMsg || '').trim().toLowerCase().replace(/\s+/g, ' ');
       const isReportCmd = [
         'today', 'month', 'year',
         'customer today', 'customer month',
-        'product today', 'product month'
+        'product today', 'product month',
+        'expense today', 'expense month', 'expense year'
       ].includes(cmd);
 
       if (!isReportCmd) return null;
+
+      if (cmd === 'expense today' || cmd === 'expense month' || cmd === 'expense year') {
+        return await buildExpenseReply(senderPhone, cmd.split(' ')[1], nowMs);
+      }
 
       if (cmd === 'today' || cmd === 'month' || cmd === 'year') {
         const heading = cmd === 'today' ? 'TODAY SALE' : cmd === 'month' ? 'MONTH SALE' : 'YEAR SALE';
@@ -2081,389 +2158,4 @@
             }
           }
         } catch (err) {
-          await sb.from('chat_messages').insert({
-            sender_phone: BOT_NUMBER,
-            receiver_phone: msg.sender_phone,
-            msg_type: 'text',
-            content: `⚠️ Error pulling POS data: ${err.message}`,
-            status: 'sent'
-          });
-        }
-      }
-    }
-
-    async function setupWebRTC(isCaller, callId) {
-      addedIceKeys.clear();
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      pc = new RTCPeerConnection(rtcCfg);
-
-      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-
-      pc.ontrack = e => {
-        const audio = document.getElementById('remote-audio');
-        audio.srcObject = e.streams[0];
-        audio.play().catch(() => {});
-      };
-
-      pc.onicecandidate = async e => {
-        if (!e.candidate || !callId || !sb) return;
-        const col = isCaller ? 'caller_candidates' : 'callee_candidates';
-        const { data: row } = await sb.from('chat_calls').select(col).eq('id', callId).maybeSingle();
-        const arr = Array.isArray(row?.[col]) ? row[col] : [];
-        arr.push(e.candidate.toJSON());
-        await sb.from('chat_calls').update({ [col]: arr }).eq('id', callId);
-      };
-    }
-
-    async function applyIceList(list, prefix) {
-      if (!pc || !pc.remoteDescription || !Array.isArray(list)) return;
-      for (let i = 0; i < list.length; i++) {
-        const k = `${prefix}-${i}`;
-        if (!addedIceKeys.has(k)) {
-          addedIceKeys.add(k);
-          try { await pc.addIceCandidate(new RTCIceCandidate(list[i])); } catch (_) {}
-        }
-      }
-    }
-
-    function showCallUI(title, sub, incoming) {
-      document.getElementById('call-title').innerText = title;
-      document.getElementById('call-sub').innerText = sub;
-      document.getElementById('call-incoming-btns').style.display = incoming ? 'flex' : 'none';
-      document.getElementById('call-active-btns').style.display = incoming ? 'none' : 'flex';
-      document.getElementById('call-box').style.display = 'flex';
-    }
-
-    async function startAppCall() {
-      if (!sb || !activePeer || currentCallId) return;
-      const peer = String(activePeer);
-      showCallUI(peer, 'Checking availability...', false);
-      try {
-        // Refresh server presence immediately before creating a call.
-        await refreshPresence([peer]);
-        if (!presenceBroken && !isOnline(peer)) {
-          document.getElementById('call-sub').innerText = 'User is offline. Call not started.';
-          setTimeout(() => { if (!currentCallId) resetCallUI(); }, 2600);
-          return;
-        }
-        const { data: created, error } = await sb.from('chat_calls').insert({
-          caller_phone: currentUser.phone_number,
-          receiver_phone: activePeer,
-          status: 'ringing',
-          caller_candidates: [],
-          callee_candidates: []
-        }).select().single();
-
-        if (error || !created) throw new Error(error?.message || 'Could not start call');
-        currentCallId = created.id;
-        document.getElementById('call-sub').innerText = 'Ringing…';
-        // Stop unanswered calls after 40 seconds; the receiver can still answer before then.
-        if (callRingTimeout) clearTimeout(callRingTimeout);
-        callRingTimeout = setTimeout(async () => {
-          if (currentCallId === created.id) {
-            document.getElementById('call-sub').innerText = 'No answer';
-            await hangupAppCall();
-          }
-        }, 40000);
-
-        await setupWebRTC(true, currentCallId);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        await sb.from('chat_calls').update({ offer }).eq('id', currentCallId);
-      } catch (err) {
-        alert('Call failed: ' + (err.message || err));
-        resetCallUI();
-      }
-    }
-
-    async function answerAppCall() {
-      stopRingtone();
-      if (!sb || !incomingCallData) return;
-      const call = incomingCallData;
-      incomingCallData = null;
-      activePeer = call.caller_phone;
-      currentCallId = call.id;
-      document.getElementById('chat-with-name').innerText = call.caller_phone;
-      showScreen('chat-screen');
-      showCallUI(call.caller_phone, 'Connecting...', false);
-
-      try {
-        await setupWebRTC(false, call.id);
-        await pc.setRemoteDescription(new RTCSessionDescription(call.offer));
-        await applyIceList(call.caller_candidates, 'caller');
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await sb.from('chat_calls').update({ status: 'accepted', answer }).eq('id', call.id);
-        if (callRingTimeout) { clearTimeout(callRingTimeout); callRingTimeout = null; }
-        document.getElementById('call-sub').innerText = 'Connected';
-      } catch (err) {
-        alert('Answer failed: ' + (err.message || err));
-        await hangupAppCall();
-      }
-    }
-
-    function getTargetCallId() {
-      if (currentCallId) return currentCallId;
-      if (incomingCallData && incomingCallData.id) return incomingCallData.id;
-      return null;
-    }
-
-    async function hangupAppCall() {
-      const callIdToEnd = getTargetCallId();
-      if (callIdToEnd) {
-        ignoredCallIds.add(callIdToEnd);
-      }
-
-      resetCallUI();
-
-      try {
-        if (sb && callIdToEnd) {
-          await sb.from('chat_calls')
-            .update({ status: 'ended' })
-            .eq('id', callIdToEnd);
-        }
-
-        if (sb && currentUser && currentUser.phone_number) {
-          await sb.from('chat_calls')
-            .update({ status: 'ended' })
-            .eq('caller_phone', currentUser.phone_number)
-            .in('status', ['ringing', 'accepted']);
-
-          if (activePeer) {
-            await sb.from('chat_calls')
-              .update({ status: 'ended' })
-              .eq('caller_phone', activePeer)
-              .eq('receiver_phone', currentUser.phone_number)
-              .in('status', ['ringing', 'accepted']);
-          }
-        }
-      } catch (_) {}
-    }
-
-    function resetCallUI() {
-      stopRingtone();
-      try {
-        if (pc) {
-          pc.ontrack = null;
-          pc.onicecandidate = null;
-          pc.close();
-        }
-      } catch (_) {}
-      pc = null;
-
-      try {
-        if (localStream) {
-          localStream.getTracks().forEach(t => {
-            try { t.stop(); } catch (_) {}
-          });
-        }
-      } catch (_) {}
-      localStream = null;
-
-      try {
-        const remoteEl = document.getElementById('remote-audio');
-        if (remoteEl) {
-          remoteEl.pause();
-          remoteEl.srcObject = null;
-        }
-      } catch (_) {}
-
-      currentCallId = null;
-      incomingCallData = null;
-      muted = false;
-      speakerEnabled = false;
-      selectedOutputDeviceId = '';
-      if (callRingTimeout) { clearTimeout(callRingTimeout); callRingTimeout = null; }
-      addedIceKeys.clear();
-
-      const muteBtn = document.getElementById('mute-toggle');
-      if (muteBtn) { muteBtn.innerText = '🎤'; muteBtn.style.background = '#374151'; }
-      const speakerBtn = document.getElementById('speaker-toggle');
-      if (speakerBtn) { speakerBtn.innerText = '🔊'; speakerBtn.style.background = '#374151'; }
-      const btBtn = document.getElementById('bluetooth-toggle');
-      if (btBtn) btBtn.style.background = '#374151';
-
-      const callBox = document.getElementById('call-box');
-      if (callBox) callBox.style.display = 'none';
-    }
-
-    function toggleMuteAudio() {
-      if (!localStream) return;
-      muted = !muted;
-      localStream.getAudioTracks().forEach(t => { t.enabled = !muted; });
-      const btn = document.getElementById('mute-toggle');
-      btn.innerText = muted ? '🔇' : '🎤';
-      btn.style.background = muted ? '#b91c1c' : '#374151';
-      btn.title = muted ? 'Unmute' : 'Mute';
-    }
-
-    async function applyAudioOutput(deviceId) {
-      const audio = document.getElementById('remote-audio');
-      if (audio && typeof audio.setSinkId === 'function') {
-        await audio.setSinkId(deviceId || 'default');
-        selectedOutputDeviceId = deviceId || '';
-        return true;
-      }
-      return false;
-    }
-
-    async function toggleSpeakerAudio() {
-      const enable = !speakerEnabled;
-      try {
-        // Android WebView bridge support is optional; no bridge API is assumed.
-        if (window.AndroidBridge && typeof window.AndroidBridge.setCallAudioRoute === 'function') {
-          const result = window.AndroidBridge.setCallAudioRoute(enable ? 'speaker' : 'default');
-          if (result === false) throw new Error('Device could not change audio route');
-        } else if (enable && navigator.mediaDevices && typeof navigator.mediaDevices.selectAudioOutput === 'function') {
-          const device = await navigator.mediaDevices.selectAudioOutput();
-          const ok = await applyAudioOutput(device.deviceId);
-          if (!ok) throw new Error('Speaker routing is not supported by this browser.');
-        } else if (!enable && typeof document.getElementById('remote-audio').setSinkId === 'function') {
-          await applyAudioOutput('default');
-        } else {
-          throw new Error('Speaker routing requires Android app audio-route support or browser output selection.');
-        }
-        speakerEnabled = enable;
-        const btn = document.getElementById('speaker-toggle');
-        btn.style.background = enable ? '#0f766e' : '#374151';
-        btn.title = enable ? 'Speaker on' : 'Speaker off';
-      } catch (err) {
-        alert(err.message || 'Unable to change audio output.');
-      }
-    }
-
-    async function selectBluetoothAudio() {
-      try {
-        // The Bluetooth headset must already be paired/connected to the phone or computer.
-        if (window.AndroidBridge && typeof window.AndroidBridge.setCallAudioRoute === 'function') {
-          const result = window.AndroidBridge.setCallAudioRoute('bluetooth');
-          if (result === false) throw new Error('Bluetooth audio route is unavailable.');
-        } else if (navigator.mediaDevices && typeof navigator.mediaDevices.selectAudioOutput === 'function') {
-          const device = await navigator.mediaDevices.selectAudioOutput();
-          const label = String(device.label || '').toLowerCase();
-          if (label && !/bluetooth|headset|耳机/i.test(label)) {
-            await applyAudioOutput(device.deviceId);
-            alert('Selected output: ' + (device.label || 'audio device') + '. Choose your Bluetooth headset in the device picker to use Bluetooth.');
-            return;
-          }
-          if (!await applyAudioOutput(device.deviceId)) throw new Error('This browser cannot route call audio to the selected device.');
-        } else {
-          throw new Error('Bluetooth selection is not exposed by this browser. Connect your headset in device Bluetooth settings first.');
-        }
-        document.getElementById('bluetooth-toggle').style.background = '#0f766e';
-      } catch (err) {
-        alert(err.message || 'Unable to select Bluetooth audio.');
-      }
-    }
-
-    function subscribeRealtimeFast() {
-      if (!sb || !currentUser || !currentUser.phone_number) return;
-      try {
-        if (window._tbRealtimeCh) sb.removeChannel(window._tbRealtimeCh);
-        window._tbRealtimeCh = sb.channel('tb-instant-' + currentUser.phone_number)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, async () => {
-            await processIncomingBotCommands();
-            if (document.getElementById('contacts-screen').classList.contains('active')) refreshContactsMeta(false);
-            if (activePeer && document.getElementById('chat-screen').classList.contains('active')) {
-              await sb.from('chat_messages')
-                .update({ status: 'read' })
-                .eq('sender_phone', activePeer)
-                .eq('receiver_phone', currentUser.phone_number)
-                .neq('status', 'read');
-              await syncMessagesIncremental(false);
-            }
-          })
-          .subscribe();
-      } catch (_) {}
-    }
-
-    function startFastSync() {
-      if (!sb || !currentUser || !currentUser.phone_number) return;
-      if (window._tbPoll) clearInterval(window._tbPoll);
-      window._tbPoll = setInterval(async () => {
-        if (!currentUser || !sb) return;
-
-        await processIncomingBotCommands();
-
-        await sb.from('chat_messages')
-          .update({ status: 'delivered' })
-          .eq('receiver_phone', currentUser.phone_number)
-          .eq('status', 'sent');
-
-        if (activePeer && document.getElementById('chat-screen').classList.contains('active')) {
-          await sb.from('chat_messages')
-            .update({ status: 'read' })
-            .eq('sender_phone', activePeer)
-            .eq('receiver_phone', currentUser.phone_number)
-            .neq('status', 'read');
-          await syncMessagesIncremental(false);
-        }
-
-        if (!currentCallId) {
-          const { data: ringing } = await sb.from('chat_calls')
-            .select('*')
-            .eq('receiver_phone', currentUser.phone_number)
-            .eq('status', 'ringing')
-            .order('created_at', { ascending: false })
-            .limit(1);
-
-          if (ringing && ringing.length > 0 && ringing[0].offer && !ignoredCallIds.has(ringing[0].id)) {
-            incomingCallData = ringing[0];
-            currentCallId = ringing[0].id;
-            showCallUI(ringing[0].caller_phone, 'Incoming Call...', true);
-            startRingtone();
-          }
-        } else {
-          if (ignoredCallIds.has(currentCallId)) {
-            resetCallUI();
-            return;
-          }
-
-          const { data: activeRow } = await sb.from('chat_calls')
-            .select('*')
-            .eq('id', currentCallId)
-            .maybeSingle();
-
-          if (!activeRow || activeRow.status === 'ended') {
-            resetCallUI();
-            return;
-          }
-          if (activeRow.status === 'accepted' && activeRow.answer && pc && !pc.currentRemoteDescription) {
-            if (callRingTimeout) { clearTimeout(callRingTimeout); callRingTimeout = null; }
-            await pc.setRemoteDescription(new RTCSessionDescription(activeRow.answer));
-            document.getElementById('call-sub').innerText = 'Connected';
-          }
-          if (pc && pc.remoteDescription) {
-            await applyIceList(activeRow.callee_candidates, 'callee');
-            await applyIceList(activeRow.caller_candidates, 'caller');
-          }
-        }
-      }, 900);
-    }
-
-    function logout() {
-      stopRingtone();
-      touchPresence();
-      if (window._tbUiTimer) clearInterval(window._tbUiTimer);
-      if (window._tbHeartbeat) clearInterval(window._tbHeartbeat);
-      try { localStorage.removeItem('tb_chat_user'); } catch (_) {}
-      location.reload();
-    }
-
-    document.addEventListener('visibilitychange', () => { if (currentUser) touchPresence(); });
-    window.addEventListener('pagehide', () => { if (currentUser) touchPresence(); });
-
-    window.addEventListener('DOMContentLoaded', async () => {
-      loadAvatarCache();
-      setupChatInteractions();
-      if (currentUser && currentUser.phone_number) {
-        await ensureSupabaseReady();
-        openContactsScreen().catch(() => showScreen('login-screen'));
-      } else {
-        showScreen('login-screen');
-        ensureSupabaseReady();
-      }
-    });
-  </script>
-</body>
-</html>
+   
